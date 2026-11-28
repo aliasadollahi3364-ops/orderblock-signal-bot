@@ -1,6 +1,6 @@
 """Independent 15m liquidity-sweep scanner and fixed-margin demo ledger."""
 from __future__ import annotations
-import json, logging, math, sqlite3, time
+import json, logging, math, sqlite3, threading, time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -409,7 +409,6 @@ class LiquidityScanner:
                  store: LiquidityStore, enabled=True, cursors=None,
                  on_signal: Callable | None=None, on_trade_event: Callable | None=None):
         self.market_data,self.account,self.config,self.store=market_data,account,config,store
-        import threading
         self.enabled=enabled; self.cursors=cursors or {}; self.on_signal=on_signal; self.on_trade_event=on_trade_event
         self._lock = threading.RLock()
 
