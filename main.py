@@ -330,12 +330,20 @@ async def run_crypto_scanner(settings: Settings) -> None:
             })
 
     def on_trade_event(event: dict) -> None:
-        kind = event.get("type", "UPDATE")
-        price = event.get("price", "")
+        pnl = float(event.get("realized_pnl", 0.0))
+        outcome = "سودده 🟢" if pnl > 1e-9 else "ضررده 🔴" if pnl < -1e-9 else "سربه‌سر ⚪"
+        closed = [e for e in runtime.closed_trade_events if e.get("type") == "POSITION_CLOSED"]
+        wins = sum(1 for e in closed if float(e.get("realized_pnl", 0)) > 1e-9)
+        losses = sum(1 for e in closed if float(e.get("realized_pnl", 0)) < -1e-9)
         notify(
-            f"📊 نتیجه معامله دمو {event.get('symbol', '')}\n"
-            f"وضعیت: {kind}\nقیمت خروج: {price}\n"
-            f"سود/زیان: {event.get('realized_pnl', 0):+.4f} USDT"
+            f"📊 پوزیشن بسته شد | استراتژی اصلی\n"
+            f"نماد: {event.get('symbol', '')} | جهت: {event.get('side', '')}\n"
+            f"نتیجه: {outcome}\nورود: {event.get('entry', 0):.8g} | خروج: {event.get('price', 0):.8g}\n"
+            f"نوع خروج: {event.get('exit_type', 'CLOSED')}\n"
+            f"سود/زیان خالص: {pnl:+.4f} USDT\n"
+            f"موجودی فعلی: {float(runtime.account.balance or 0):.2f} USDT\n"
+            f"آمار: {len(closed)} بسته | {wins} سود | {losses} ضرر\n"
+            "معاملات واقعی: خاموش"
         )
 
     scanner = AutomaticScanner(
@@ -410,11 +418,19 @@ async def run_liquidity_scanner(settings: Settings) -> None:
         )
 
     def on_trade_event(event: dict) -> None:
-        label = "حد سود فعال شد" if event.get("type") == "TP" else "حد ضرر فعال شد"
+        pnl = float(event.get("realized_pnl", 0.0))
+        outcome = "سودده 🟢" if pnl > 1e-9 else "ضررده 🔴" if pnl < -1e-9 else "سربه‌سر ⚪"
+        closed_positions = list(account.history) + [p for p in account.positions.values() if p.closed]
+        wins = sum(1 for p in closed_positions if p.realized_pnl > 1e-9)
+        losses = sum(1 for p in closed_positions if p.realized_pnl < -1e-9)
         notify(
-            f"💧 نتیجه معامله جمع‌آوری نقدینگی | {event.get('symbol', '')}\n"
-            f"{label} | قیمت خروج: {event.get('price', 0):.8g}\n"
-            f"سود/زیان خالص: {event.get('realized_pnl', 0):+.4f} USDT\n"
+            f"💧 پوزیشن بسته شد | استراتژی جمع‌آوری نقدینگی\n"
+            f"نماد: {event.get('symbol', '')} | جهت: {event.get('side', '')}\n"
+            f"نتیجه: {outcome}\nورود: {event.get('entry', 0):.8g} | خروج: {event.get('price', 0):.8g}\n"
+            f"نوع خروج: {event.get('type', 'CLOSED')}\n"
+            f"سود/زیان خالص: {pnl:+.4f} USDT\n"
+            f"موجودی فعلی: {float(account.balance or 0):.2f} USDT\n"
+            f"آمار: {len(closed_positions)} بسته | {wins} سود | {losses} ضرر\n"
             "حساب دمو مستقل؛ معاملات واقعی خاموش."
         )
 
