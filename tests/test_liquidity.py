@@ -182,7 +182,7 @@ def test_hourly_ema_map_uses_only_fully_closed_1h_candles():
     ]
     mapped = _closed_hourly_ema_map(hourly, entries, 2)
     assert 2 * HTF_MS - BAR_MS not in mapped
-    assert mapped[2 * HTF_MS - BAR_MS] == pytest.approx(105.0)
+    assert 2 * HTF_MS - BAR_MS not in mapped
     assert mapped[2 * HTF_MS] == pytest.approx(105.0)
     assert mapped[3 * HTF_MS] == pytest.approx(115.0)
 
