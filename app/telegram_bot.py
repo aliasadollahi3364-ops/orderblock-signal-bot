@@ -5,11 +5,11 @@ import asyncio
 import logging
 from dataclasses import replace
 
-from telegram import ReplyKeyboardMarkup, Update
-from telegram.ext import Application, ApplicationBuilder, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, Update
+from telegram.ext import Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 from app.runtime import runtime
-from app.liquidity import LiquidityConfig
+from app.liquidity import LiquidityConfig, LiquidityDemoAccount
 from app.strategy_pine_v6 import StrategyConfig
 
 logger = logging.getLogger(__name__)
@@ -22,6 +22,7 @@ MAIN_MENU = ReplyKeyboardMarkup(
         ["/history", "/panel"],
         ["/symbols", "/add", "/remove"],
         ["/liquidity"],
+        ["♻️ ریست دمو نقدینگی"],
         ["⚙️ تنظیمات کلی استراتژی"],
         ["🥇 همه اطلاعات طلا"],
         ["/help", "/menu"],
@@ -85,6 +86,8 @@ async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await gold_status(update, context)
     elif text == "⚙️ تنظیمات کلی استراتژی":
         await strategy_settings(update, context)
+    elif text == "♻️ ریست دمو نقدینگی":
+        await liquidity_reset_requested(update, context)
     elif text:
         # Legacy-friendly flow: sending a coin name as plain text adds it.
         await _add_symbol_requested(update, context, text)
@@ -348,6 +351,58 @@ def _liquidity_status_text() -> str:
     return "\n".join(lines)
 
 
+async def liquidity_reset_requested(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _authorized(update, context):
+        return
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton("بله، ریست کن", callback_data="liquidity_demo_reset_confirm"),
+        InlineKeyboardButton("لغو", callback_data="liquidity_demo_reset_cancel"),
+    ]])
+    await _reply_temporary(
+        update, context,
+        "⚠️ تأیید نهایی ریست حساب دمو نقدینگی\n"
+        "تمام معاملات باز، تاریخچه، رویدادها و آمار همین استراتژی پاک می‌شود و موجودی از ۱۰۰ USDT شروع می‌شود.\n"
+        "تنظیمات استراتژی، فهرست نمادهای دستی و حساب دمو اردربلاک/خط روند تغییر نمی‌کنند.",
+        reply_markup=keyboard,
+    )
+
+
+async def liquidity_reset_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if query is None:
+        return
+    if not await _authorized(update, context):
+        await query.answer()
+        return
+    await query.answer()
+    if query.data == "liquidity_demo_reset_cancel":
+        await query.edit_message_text("ریست حساب دمو نقدینگی لغو شد؛ هیچ داده‌ای تغییر نکرد.")
+        return
+    if query.data != "liquidity_demo_reset_confirm":
+        return
+
+    scanner = runtime.liquidity_scanner
+    if scanner is not None:
+        account = await asyncio.to_thread(scanner.reset_demo_account)
+        runtime.liquidity_account = account
+        runtime.liquidity_cursors = scanner.cursors
+    else:
+        account = LiquidityDemoAccount(initial_balance=100.0, margin_per_trade=5.0, leverage=5.0)
+        runtime.liquidity_account = account
+        if runtime.liquidity_store is not None:
+            runtime.liquidity_store.save(
+                account, runtime.liquidity_config or LiquidityConfig(),
+                runtime.liquidity_enabled, runtime.liquidity_cursors,
+            )
+    await query.edit_message_text(
+        "✅ حساب دمو جمع‌آوری نقدینگی با موفقیت ریست شد.\n"
+        "موجودی جدید: 100.00 USDT\n"
+        "معاملات باز: 0 | تاریخچه: 0 | آمار قبلی: پاک شد\n"
+        "تنظیمات، نمادهای دستی و حساب دمو استراتژی اصلی دست‌نخورده ماندند.\n"
+        "معاملات واقعی همچنان خاموش است."
+    )
+
+
 async def liquidity_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _authorized(update, context):
         return
@@ -507,6 +562,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             "/panel - پنل حساب دمو\n/history - تاریخچه دمو\n"
             "فقط نام ارز را بفرست - افزودن نماد دستی (مثلاً BTC یا RENDER)\n/add نماد - افزودن با دستور\n/remove نماد - حذف نماد\n/symbols - فهرست نمادها\n"
             "/liquidity - وضعیت و تنظیمات استراتژی جمع‌آوری نقدینگی\n"
+            "/liquidity_reset - ریست حساب دمو نقدینگی با تأیید دو مرحله‌ای\n"
             "/strategy - تنظیمات کلی استراتژی\n"
             "/strategy نام_گزینه on|off|عدد - تغییر تنظیم\n"
             "/menu - منوی اصلی\n/help - راهنما",
@@ -525,7 +581,12 @@ def build_telegram_application(token: str, allowed_chat_id: str) -> Application:
         ("history", trade_history), ("stats", stats), ("help", help_command),
         ("add", add_symbol), ("remove", remove_symbol), ("symbols", list_symbols),
         ("strategy", strategy_settings), ("liquidity", liquidity_settings),
+        ("liquidity_reset", liquidity_reset_requested),
     ):
         application.add_handler(CommandHandler(command, callback))
+    application.add_handler(CallbackQueryHandler(
+        liquidity_reset_callback,
+        pattern=r"^liquidity_demo_reset_(?:confirm|cancel)$",
+    ))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, menu_router))
     return application
