@@ -10,6 +10,7 @@ from app.strategy import Candle
 
 log = logging.getLogger(__name__)
 BAR_MS = 15 * 60 * 1000
+HTF_MS = 60 * 60 * 1000
 
 @dataclass
 class LiquidityConfig:
@@ -140,7 +141,7 @@ class LiquiditySweepStrategy:
         r = self._clamp(range_atr / c.min_candle_range_atr * 18, 0, 18) if c.min_candle_range_atr else 18
         return self._clamp(w + b + r + (10 if ema_ok else 0) + (10 if reclaim else 0) + (6 if mid_ok else 0), 0, 100)
 
-    def on_bar(self, bar: Candle) -> LiquiditySignal | None:
+    def on_bar(self, bar: Candle, htf_ema: float | None = None) -> LiquiditySignal | None:
         if self.bars and bar.timestamp <= self.bars[-1].timestamp:
             return None
         self.bars.append(bar)
@@ -164,8 +165,10 @@ class LiquiditySweepStrategy:
                           body_pct <= c.max_body_percent and bar.high - bar.low >= min_range)
         valid_buy = bool(low_hit and bull_reclaim and lower_pct >= c.min_wick_percent and
                          body_pct <= c.max_body_percent and bar.high - bar.low >= min_range)
-        bull_ema = not c.use_ema_filter or bar.close > ema
-        bear_ema = not c.use_ema_filter or bar.close < ema
+        # Use only the last fully closed 1h EMA; missing data fails closed.
+        filter_ema = htf_ema if c.use_ema_filter else ema
+        bull_ema = not c.use_ema_filter or (filter_ema is not None and bar.close > filter_ema)
+        bear_ema = not c.use_ema_filter or (filter_ema is not None and bar.close < filter_ema)
         bull_mid_now = not c.require_midline_break or bar.close > mid
         bear_mid_now = not c.require_midline_break or bar.close < mid
         if valid_buy:
@@ -204,8 +207,8 @@ class LiquiditySweepStrategy:
         if bear_pullback_touch and self.pending_bear is not None:
             self.pending_bear.pullback_seen = True
 
-        long_ok = not c.use_ema_filter or bar.close > ema
-        short_ok = not c.use_ema_filter or bar.close < ema
+        long_ok = not c.use_ema_filter or (filter_ema is not None and bar.close > filter_ema)
+        short_ok = not c.use_ema_filter or (filter_ema is not None and bar.close < filter_ema)
         bull_body = not c.require_bullish_body or bar.close > bar.open
         bear_body = not c.require_bearish_body or bar.close < bar.open
         bull_mid = not c.require_midline_break or (self.pending_bull is not None and bar.close > self.pending_bull.mid)
@@ -229,7 +232,8 @@ class LiquiditySweepStrategy:
             side = "BUY" if buy else "SELL"
             signal = LiquiditySignal(self.symbol, side, bar.timestamp, bar.close,
                 bar.close - direction * distance, bar.close + direction * distance * c.take_profit_rr,
-                c.take_profit_rr, pending.score if pending else 0.0, ema, atr)
+                c.take_profit_rr, pending.score if pending else 0.0,
+                filter_ema if filter_ema is not None else ema, atr)
             if buy: self.pending_bull = None
             else: self.pending_bear = None
         if self.pending_bull is not None and i - self.pending_bull.index > c.confirmation_window:
@@ -369,8 +373,38 @@ def _to_candles(rows):
         except (TypeError,ValueError,OverflowError): continue
     return sorted({x.timestamp:x for x in out}.values(),key=lambda x:x.timestamp)
 
+def _closed_hourly_ema_map(hourly_bars: list[Candle], entry_bars: list[Candle], length: int) -> dict[int, float]:
+    """Map each 15m bar to EMA(length) from the latest fully closed 1h candle."""
+    if length < 1:
+        raise ValueError("EMA length must be positive")
+    alpha = 2.0 / (length + 1.0)
+    ema: float | None = None
+    seed: list[float] = []
+    closes: list[tuple[int, float]] = []
+    for candle in hourly_bars:
+        seed.append(candle.close)
+        if ema is None:
+            if len(seed) < length:
+                continue
+            ema = sum(seed[-length:]) / length
+        else:
+            ema += alpha * (candle.close - ema)
+        closes.append((candle.timestamp + HTF_MS, ema))
+    result: dict[int, float] = {}
+    cursor = 0
+    current: float | None = None
+    for bar in entry_bars:
+        entry_close = bar.timestamp + BAR_MS
+        while cursor < len(closes) and closes[cursor][0] <= entry_close:
+            current = closes[cursor][1]
+            cursor += 1
+        if current is not None:
+            result[bar.timestamp] = current
+    return result
+
+
 class LiquidityScanner:
-    """Scans the manual WEEX list using 15m candles only."""
+    """Scans manual WEEX symbols with a 1h EMA direction filter and 15m entries."""
     def __init__(self, market_data: Any, account: LiquidityDemoAccount, config: LiquidityConfig,
                  store: LiquidityStore, enabled=True, cursors=None,
                  on_signal: Callable | None=None, on_trade_event: Callable | None=None):
@@ -386,9 +420,14 @@ class LiquidityScanner:
                 rows=self.market_data.fetch_ohlcv(symbol,"15m",500)
                 bars=[b for b in _to_candles(rows) if b.timestamp+BAR_MS<=now]
                 if len(bars)<max(self.config.atr_length,self.config.pivot_length*2+2): continue
+                htf_ema_by_bar: dict[int, float] = {}
+                if self.config.use_ema_filter:
+                    hourly_rows=self.market_data.fetch_ohlcv(symbol,"1h",500)
+                    hourly_bars=[b for b in _to_candles(hourly_rows) if b.timestamp+HTF_MS<=now]
+                    htf_ema_by_bar=_closed_hourly_ema_map(hourly_bars,bars,self.config.ema_length)
                 engine=LiquiditySweepStrategy(symbol,self.config); generated={}
                 for bar in bars:
-                    sig=engine.on_bar(bar)
+                    sig=engine.on_bar(bar, htf_ema_by_bar.get(bar.timestamp))
                     if sig is not None: generated[bar.timestamp]=sig
                 cursor=self.cursors.get(symbol)
                 open_position=self.account.positions.get(symbol)
