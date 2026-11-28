@@ -163,10 +163,10 @@ class SQLiteStore:
                 ).encode("utf-8")).hexdigest()
                 for row in db.execute("SELECT payload FROM demo_events")
             }
-            notify_types = {
-                "LIMIT_FILLED", "TP", "TP1", "TP2", "TP3", "STOP",
-                "BREAK_EVEN_STOP", "TP1_TRAILING_STOP",
-            }
+            # Only full position closures generate a final performance alert.
+            # Partial TP1/TP2 milestones remain in the ledger but are not sent as
+            # completed-trade reports.
+            notify_types = {"LIMIT_FILLED", "POSITION_CLOSED"}
             for event in events:
                 if event.get("type") not in notify_types:
                     continue

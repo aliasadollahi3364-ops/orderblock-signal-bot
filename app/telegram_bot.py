@@ -136,23 +136,88 @@ async def open_positions(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await _reply_temporary(update, context, "\n\n".join(lines))
 
 
+def _performance_lines(label: str, pnls: list[float]) -> list[str]:
+    closed = len(pnls)
+    wins = sum(1 for value in pnls if value > 1e-9)
+    losses = sum(1 for value in pnls if value < -1e-9)
+    breakeven = closed - wins - losses
+    gross_profit = sum(value for value in pnls if value > 0)
+    gross_loss = sum(value for value in pnls if value < 0)
+    net = sum(pnls)
+    win_rate = wins / closed * 100.0 if closed else 0.0
+    return [
+        f"📌 {label}",
+        f"بسته‌شده: {closed} | سودده: {wins} | ضررده: {losses} | سربه‌سر: {breakeven}",
+        f"درصد برد: {win_rate:.1f}%",
+        f"مجموع سود: {gross_profit:+.4f} USDT",
+        f"مجموع ضرر: {gross_loss:+.4f} USDT",
+        f"سود/زیان خالص: {net:+.4f} USDT",
+    ]
+
+
+def _main_closed_pnls() -> list[float]:
+    events = runtime.closed_trade_events
+    summaries = [e for e in events if e.get("type") == "POSITION_CLOSED"]
+    known = {(e.get("symbol"), e.get("time")) for e in summaries}
+    terminal = {"TP", "TP3", "STOP", "BREAK_EVEN_STOP", "TP1_TRAILING_STOP"}
+    legacy = [e for e in events if e.get("type") in terminal
+              and (e.get("symbol"), e.get("time")) not in known]
+    pnls = [float(e.get("realized_pnl", 0.0)) for e in summaries + legacy]
+    for position in runtime.account.positions.values():
+        if position.closed and not any(
+            e.get("symbol") == position.symbol and e.get("opened_at") == position.opened_at
+            for e in summaries
+        ) and not any(
+            e.get("symbol") == position.symbol and e.get("time") for e in legacy
+        ):
+            pnls.append(float(position.realized_pnl))
+    return pnls
+
+
+def _liquidity_closed_pnls() -> list[float]:
+    account = runtime.liquidity_account
+    if account is None:
+        return []
+    closed = list(account.history) + [p for p in account.positions.values() if p.closed]
+    return [float(p.realized_pnl) for p in closed]
+
+
+def _performance_panel_text() -> str:
+    acct = runtime.account
+    liquidity = runtime.liquidity_account
+    lines = [
+        "📊 پنل عملکرد حساب‌های دمو",
+        "",
+        "💰 حساب استراتژی اصلی (OB و خط روند)",
+        f"موجودی اولیه: {acct.initial_balance:.2f} USDT",
+        f"موجودی فعلی: {float(acct.balance or 0):.2f} USDT",
+        f"معاملات باز: {len(acct.open_positions)}",
+        *_performance_lines("آمار استراتژی اصلی", _main_closed_pnls()),
+        "",
+    ]
+    if liquidity is None:
+        lines.append("💧 حساب استراتژی نقدینگی: در حال آماده‌سازی")
+    else:
+        lines += [
+            "💧 حساب مستقل جمع‌آوری نقدینگی",
+            f"موجودی اولیه: {liquidity.initial_balance:.2f} USDT",
+            f"موجودی فعلی: {float(liquidity.balance or 0):.2f} USDT",
+            f"معاملات باز: {len(liquidity.open_positions)}",
+            *_performance_lines("آمار استراتژی نقدینگی", _liquidity_closed_pnls()),
+        ]
+    lines += ["", "معاملات واقعی: خاموش | آمار و حساب هر استراتژی مستقل است."]
+    return "\n".join(lines)
+
+
 async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _authorized(update, context):
         return
-    acct = runtime.account
-    realized = sum(p.realized_pnl for p in acct.positions.values())
-    closed = sum(1 for p in acct.positions.values() if p.closed)
-    await _reply_temporary(
-        update, context,
-        f"📊 آمار حساب دمو\nموجودی: {float(acct.balance or 0):.2f} USDT\n"
-        f"سود/زیان تحقق‌یافته: {realized:+.4f} USDT\n"
-        f"معاملات بسته‌شده: {closed}\nمعاملات باز: {len(acct.open_positions)}",
-    )
+    await _reply_temporary(update, context, _performance_panel_text())
 
 
 async def demo_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _authorized(update, context):
-        await _reply_temporary(update, context, "📈 پنل حساب دمو\n\n" + _account_text())
+        await _reply_temporary(update, context, _performance_panel_text())
 
 
 async def trade_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

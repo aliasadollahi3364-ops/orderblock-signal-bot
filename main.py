@@ -330,12 +330,27 @@ async def run_crypto_scanner(settings: Settings) -> None:
             })
 
     def on_trade_event(event: dict) -> None:
-        kind = event.get("type", "UPDATE")
-        price = event.get("price", "")
+        pnl = float(event.get("realized_pnl", 0.0))
+        outcome = "سودده 🟢" if pnl > 1e-9 else "ضررده 🔴" if pnl < -1e-9 else "سربه‌سر ⚪"
+        closed = [e for e in runtime.closed_trade_events if e.get("type") == "POSITION_CLOSED"]
+        pnls = [float(e.get("realized_pnl", 0)) for e in closed]
+        wins = sum(1 for value in pnls if value > 1e-9)
+        losses = sum(1 for value in pnls if value < -1e-9)
+        breakeven = len(pnls) - wins - losses
+        gross_profit = sum(value for value in pnls if value > 0)
+        gross_loss = sum(value for value in pnls if value < 0)
+        win_rate = wins / len(pnls) * 100 if pnls else 0.0
         notify(
-            f"📊 نتیجه معامله دمو {event.get('symbol', '')}\n"
-            f"وضعیت: {kind}\nقیمت خروج: {price}\n"
-            f"سود/زیان: {event.get('realized_pnl', 0):+.4f} USDT"
+            f"📊 پوزیشن بسته شد | استراتژی اصلی\n"
+            f"نماد: {event.get('symbol', '')} | جهت: {event.get('side', '')}\n"
+            f"نتیجه: {outcome}\nورود: {event.get('entry', 0):.8g} | خروج: {event.get('price', 0):.8g}\n"
+            f"نوع خروج: {event.get('exit_type', 'CLOSED')}\n"
+            f"سود/زیان این معامله: {pnl:+.4f} USDT\n"
+            f"موجودی فعلی: {float(runtime.account.balance or 0):.2f} USDT\n"
+            f"آمار کل: {len(pnls)} بسته | {wins} سود | {losses} ضرر | {breakeven} سربه‌سر\n"
+            f"درصد برد: {win_rate:.1f}% | مجموع سود: {gross_profit:+.4f} | مجموع ضرر: {gross_loss:+.4f} USDT\n"
+            f"سود/زیان خالص کل: {sum(pnls):+.4f} USDT\n"
+            "معاملات واقعی: خاموش"
         )
 
     scanner = AutomaticScanner(
@@ -410,11 +425,26 @@ async def run_liquidity_scanner(settings: Settings) -> None:
         )
 
     def on_trade_event(event: dict) -> None:
-        label = "حد سود فعال شد" if event.get("type") == "TP" else "حد ضرر فعال شد"
+        pnl = float(event.get("realized_pnl", 0.0))
+        outcome = "سودده 🟢" if pnl > 1e-9 else "ضررده 🔴" if pnl < -1e-9 else "سربه‌سر ⚪"
+        closed_positions = list(account.history) + [p for p in account.positions.values() if p.closed]
+        pnls = [float(p.realized_pnl) for p in closed_positions]
+        wins = sum(1 for value in pnls if value > 1e-9)
+        losses = sum(1 for value in pnls if value < -1e-9)
+        breakeven = len(pnls) - wins - losses
+        gross_profit = sum(value for value in pnls if value > 0)
+        gross_loss = sum(value for value in pnls if value < 0)
+        win_rate = wins / len(pnls) * 100 if pnls else 0.0
         notify(
-            f"💧 نتیجه معامله جمع‌آوری نقدینگی | {event.get('symbol', '')}\n"
-            f"{label} | قیمت خروج: {event.get('price', 0):.8g}\n"
-            f"سود/زیان خالص: {event.get('realized_pnl', 0):+.4f} USDT\n"
+            f"💧 پوزیشن بسته شد | استراتژی جمع‌آوری نقدینگی\n"
+            f"نماد: {event.get('symbol', '')} | جهت: {event.get('side', '')}\n"
+            f"نتیجه: {outcome}\nورود: {event.get('entry', 0):.8g} | خروج: {event.get('price', 0):.8g}\n"
+            f"نوع خروج: {event.get('type', 'CLOSED')}\n"
+            f"سود/زیان این معامله: {pnl:+.4f} USDT\n"
+            f"موجودی فعلی: {float(account.balance or 0):.2f} USDT\n"
+            f"آمار کل: {len(pnls)} بسته | {wins} سود | {losses} ضرر | {breakeven} سربه‌سر\n"
+            f"درصد برد: {win_rate:.1f}% | مجموع سود: {gross_profit:+.4f} | مجموع ضرر: {gross_loss:+.4f} USDT\n"
+            f"سود/زیان خالص کل: {sum(pnls):+.4f} USDT\n"
             "حساب دمو مستقل؛ معاملات واقعی خاموش."
         )
 

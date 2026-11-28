@@ -316,7 +316,7 @@ class LiquidityDemoAccount:
         self.balance = float(self.balance or 0) + gross - exit_fee
         pos.closed, pos.exit_price, pos.exit_type, pos.realized_pnl = True, price, kind, net
         pos.closed_at = datetime.fromtimestamp(timestamp / 1000, timezone.utc).isoformat()
-        event = {"type":kind,"symbol":symbol,"side":pos.side,"price":price,"realized_pnl":net,"time":pos.closed_at}
+        event = {"type":kind,"symbol":symbol,"side":pos.side,"entry":pos.entry,"price":price,"realized_pnl":net,"time":pos.closed_at}
         self.events.append(event)
         return event
 

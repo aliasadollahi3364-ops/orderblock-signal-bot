@@ -28,6 +28,7 @@ def test_liquidity_demo_single_target_and_stop_priority():
     position = account.open_position(make_signal())
     event = account.process_candle("BTC/USDT", high=107, low=97, timestamp=BAR_MS * 2)
     assert event["type"] == "STOP"
+    assert event["entry"] == pytest.approx(position.entry)
     assert position.closed
     assert position.realized_pnl == pytest.approx(-0.5)
     assert account.margin_used == 0
@@ -38,6 +39,7 @@ def test_liquidity_demo_take_profit_closes_entire_position():
     position = account.open_position(make_signal())
     event = account.process_candle("BTC/USDT", high=106, low=100, timestamp=BAR_MS * 2)
     assert event["type"] == "TP"
+    assert event["entry"] == pytest.approx(position.entry)
     assert position.closed
     assert position.realized_pnl == pytest.approx(1.5)
 

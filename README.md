@@ -66,3 +66,8 @@ The supplied `مناطق ورود نقدینگی` Pine v6 indicator is implement
 This scanner has its own SQLite namespace and demo ledger; it does not write to the original OB/trendline account tables. Its demo starts at 100 USDT and reserves 5 USDT margin per position at 5x leverage (25 USDT notional). Each position has one stop and one take-profit, with stop priority if both levels are touched in the same candle. No exchange order endpoint is used.
 
 Telegram controls: `/liquidity`, `/liquidity on|off`, `/liquidity ema on|off`, and `/liquidity session on|off`.
+
+
+### گزارش عملکرد حساب‌های دمو
+
+دستورهای `/panel` و `/stats` عملکرد حساب استراتژی اصلی (اردربلاک/خط روند) و حساب مستقل جمع‌آوری نقدینگی را جداگانه نمایش می‌دهند: تعداد معاملات بسته‌شده، سودده، ضررده و سربه‌سر، درصد برد، مجموع سود، مجموع ضرر و سود/زیان خالص. پس از بسته‌شدن کامل هر پوزیشن نیز گزارش نهایی همان معامله و آمار به‌روزشده در تلگرام ارسال می‌شود؛ رسیدن به TP1 یا TP2 به‌تنهایی به‌عنوان بسته‌شدن کامل گزارش نمی‌شود. معاملات واقعی همچنان غیرفعال‌اند.

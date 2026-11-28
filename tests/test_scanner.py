@@ -1,5 +1,6 @@
 import pytest
-from app.scanner import _active_ob_distance, _to_candles
+from app.demo import DemoAccount, Side
+from app.scanner import _active_ob_distance, _closed_trade_record, _to_candles
 from app.strategy import Candle, OrderBlock, OrderBlockStrategy
 
 
@@ -226,10 +227,9 @@ def test_scanner_cancels_unfilled_second_limit_after_shared_tp1(monkeypatch):
         ("LIMIT_FILLED", 1), ("LIMIT_CANCELLED", 2)
     ]
     assert "هدف سود" in pending_events[1]["reason"]
-    assert [event["type"] for event in trade_events] == ["TP1"]
-    assert trade_events[0]["time"].endswith("+00:00")
-    assert trade_events[0]["price"] == pytest.approx(account.positions["BTC/USDT"].tp1)
-    assert "realized_pnl" in trade_events[0]
+    assert trade_events == []  # Partial TP1 does not send a final-close report.
+    assert runtime.closed_trade_events[-1]["type"] == "TP1"
+    assert runtime.closed_trade_events[-1]["time"].endswith("+00:00")
     assert account.positions["BTC/USDT"].tp1_done is True
     assert account.positions["BTC/USDT"].closed is False
     assert setup.limits[1].status.value == "CANCELLED"
@@ -284,7 +284,9 @@ def test_scanner_cancels_remaining_limit_when_shared_stop_closes_position(monkey
         ("LIMIT_FILLED", 1), ("LIMIT_CANCELLED", 2)
     ]
     assert "بی‌اعتبار" in pending_events[1]["reason"]
-    assert [event["type"] for event in trade_events] == ["STOP"]
+    assert [event["type"] for event in trade_events] == ["POSITION_CLOSED"]
+    assert trade_events[0]["exit_type"] == "STOP"
+    assert trade_events[0]["entry"] == pytest.approx(account.positions["BTC/USDT"].entry)
     assert account.positions["BTC/USDT"].closed is True
     assert account.margin_used == pytest.approx(0.0)
 
@@ -442,8 +444,9 @@ def test_exit_on_later_candle_without_pending_events_is_timestamped_and_notified
     summary = scanner.scan_once()
 
     assert summary.errors == 0
-    assert [event["type"] for event in trade_events] == ["TP1"]
-    assert trade_events[0]["time"] == "1970-01-01T00:30:00+00:00"
+    assert trade_events == []  # A partial target is not a closed position.
+    assert runtime.closed_trade_events[-1]["type"] == "TP1"
+    assert runtime.closed_trade_events[-1]["time"] == "1970-01-01T00:30:00+00:00"
     assert [event["type"] for event in pending_events] == ["LIMIT_CANCELLED"]
     assert pending_events[0]["leg"] == 2
     assert setup.limits[1].status is PendingStatus.CANCELLED
@@ -505,7 +508,7 @@ def test_tp1_and_deeper_limit_cancellation_are_persisted_in_one_restart_snapshot
     assert restored_setup.limits[1].cancel_reason is not None
     assert restored_setup.last_processed_bar == 12 * MS_15M
     assert [event["type"] for event in restored_events] == ["TP1"]
-    assert [event["type"] for event in trade_events] == ["TP1"]
+    assert trade_events == []  # TP1 remains partial; final report waits for closure.
     assert [event["type"] for event in pending_events] == ["LIMIT_CANCELLED"]
 
 
@@ -652,3 +655,16 @@ def test_short_first_limit_survives_rebound_before_deeper_second_limit_fills(mon
     assert fills[0]["average_entry"] == pytest.approx(104)
     assert fills[1]["average_entry"] == pytest.approx(position.entry)
     assert fills[1]["margin_allocated"] == pytest.approx(10.0)
+
+
+def test_closed_trade_summary_is_created_from_the_final_exit_only():
+    account = DemoAccount(fee_rate=0)
+    position = account.open_position("BTC/USDT", Side.LONG, 100.0, 98.0)
+    account.process_candle(high=102.0, low=100.5, symbol="BTC/USDT")
+    events = account.process_candle(high=100.2, low=99.8, symbol="BTC/USDT")
+    assert position.closed is True
+    summary = _closed_trade_record(position, "2026-11-28T12:00:00+00:00", events)
+    assert summary["type"] == "POSITION_CLOSED"
+    assert summary["exit_type"] == "STOP"
+    assert summary["outcome"] in {"WIN", "LOSS", "BREAKEVEN"}
+    assert summary["realized_pnl"] == pytest.approx(position.realized_pnl)

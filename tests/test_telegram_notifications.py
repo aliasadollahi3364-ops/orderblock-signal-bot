@@ -61,3 +61,21 @@ def test_stop_and_profit_target_messages_identify_exit_and_realized_pnl():
     assert "هدف سوم (TP3) زده شد" in tp3
     assert "معامله کامل بسته شد" in tp3
     assert "+4.7500 USDT" in tp3
+
+
+def test_closed_position_notification_includes_entry_exit_outcome_and_net_pnl():
+    message = format_notification({
+        "kind": "trade",
+        "event": {
+            "type": "POSITION_CLOSED", "symbol": "BTC/USDT", "side": "LONG",
+            "entry": 100, "price": 105, "exit_type": "TP3",
+            "outcome": "WIN", "realized_pnl": 1.2345,
+            "time": "2026-11-28T12:00:00+00:00",
+        },
+    })
+    for expected in (
+        "پوزیشن بسته شد", "BTC/USDT", "LONG", "سودده",
+        "ورود: 100 | خروج: 105", "TP3", "+1.2345 USDT",
+        "2026-11-28T12:00:00+00:00", "معاملات واقعی خاموش",
+    ):
+        assert expected in message
