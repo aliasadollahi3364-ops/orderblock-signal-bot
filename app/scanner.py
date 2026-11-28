@@ -94,6 +94,22 @@ def _ordered_feed(engine: OrderBlockStrategy, bars4: list[Candle],
     return current_signal, current_warning
 
 
+def _closed_trade_record(position, event_time: str, trade_events: list[dict]) -> dict:
+    """Create one final summary only after every part of a demo position is closed."""
+    final_event = trade_events[-1] if trade_events else {}
+    pnl = float(position.realized_pnl)
+    outcome = "WIN" if pnl > 1e-9 else "LOSS" if pnl < -1e-9 else "BREAKEVEN"
+    return {
+        "symbol": position.symbol, "side": position.side.value,
+        "type": "POSITION_CLOSED",
+        "exit_type": final_event.get("type", "CLOSED"),
+        "entry": position.entry,
+        "price": float(final_event.get("price", position.stop)),
+        "opened_at": position.opened_at, "time": event_time,
+        "realized_pnl": pnl, "outcome": outcome,
+    }
+
+
 def _active_ob_distance(engine: OrderBlockStrategy, price: float) -> float | None:
     zones = [ob for ob in engine.order_blocks if ob.active and not ob.used]
     if not zones:
@@ -277,6 +293,10 @@ class AutomaticScanner:
                             }
                             runtime.closed_trade_events.append(record)
                             trade_records.append(record)
+                        close_record = None
+                        if position.closed and trade_events:
+                            close_record = _closed_trade_record(position, event_time, trade_events)
+                            runtime.closed_trade_events.append(close_record)
                         cancelled_legs = []
                         if position.closed:
                             cancelled_legs = self._cancel_remaining_pending(
@@ -294,9 +314,8 @@ class AutomaticScanner:
                         # entry leg in the same SQLite transaction before notifying.
                         if trade_events or cancelled_legs:
                             runtime.persist_demo_state()
-                        for record in trade_records:
-                            if self.on_trade_event:
-                                self.on_trade_event(record)
+                        if close_record is not None and self.on_trade_event:
+                            self.on_trade_event(close_record)
                         if cancelled_legs:
                             self._notify_pending_cancellations(symbol, close_time, cancelled_legs)
 
@@ -381,18 +400,23 @@ class AutomaticScanner:
                 events = runtime.account.process_candle(
                     high=bar.high, low=bar.low, symbol=position.symbol
                 )
+                event_time = datetime.fromtimestamp((bar.timestamp + MS_15M) / 1000, timezone.utc).isoformat()
                 trade_records = []
                 for event in events:
                     record = {
                         "symbol": position.symbol,
                         "side": position.side.value,
-                        "time": datetime.fromtimestamp((bar.timestamp + MS_15M) / 1000, timezone.utc).isoformat(),
+                        "time": event_time,
                         **event,
                         "realized_pnl": position.realized_pnl,
                     }
                     runtime.closed_trade_events.append(record)
                     trade_records.append(record)
                 close_time = bar.timestamp + MS_15M
+                close_record = None
+                if position.closed and events:
+                    close_record = _closed_trade_record(position, event_time, events)
+                    runtime.closed_trade_events.append(close_record)
                 cancelled_legs = []
                 if position.closed:
                     cancelled_legs = self._cancel_remaining_pending(
@@ -408,9 +432,8 @@ class AutomaticScanner:
                     )
                 if events or cancelled_legs:
                     runtime.persist_demo_state()
-                for record in trade_records:
-                    if self.on_trade_event:
-                        self.on_trade_event(record)
+                if close_record is not None and self.on_trade_event:
+                    self.on_trade_event(close_record)
                 if cancelled_legs:
                     self._notify_pending_cancellations(position.symbol, close_time, cancelled_legs)
             except Exception:
