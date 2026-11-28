@@ -30,12 +30,12 @@ def format_notification(item: dict[str, Any]) -> str:
             str(event.get("outcome", "")), "بسته‌شده"
         )
         return (
-            f"📊 پوزیشن بسته شد | {event['symbol']}\\n"
-            f"جهت: {event.get('side', 'نامشخص')} | نتیجه: {outcome}\\n"
-            f"ورود: {float(event.get('entry', 0)):g} | خروج: {float(event.get('price', 0)):g}\\n"
-            f"نوع خروج: {event.get('exit_type', 'CLOSED')}\\n"
-            f"سود/زیان خالص: {float(event.get('realized_pnl', 0.0)):+.4f} USDT\\n"
-            f"زمان: {event_time_text}\\nحساب دمو؛ معاملات واقعی خاموش"
+            f"📊 پوزیشن بسته شد | {event['symbol']}\n"
+            f"جهت: {event.get('side', 'نامشخص')} | نتیجه: {outcome}\n"
+            f"ورود: {float(event.get('entry', 0)):g} | خروج: {float(event.get('price', 0)):g}\n"
+            f"نوع خروج: {event.get('exit_type', 'CLOSED')}\n"
+            f"سود/زیان خالص: {float(event.get('realized_pnl', 0.0)):+.4f} USDT\n"
+            f"زمان: {event_time_text}\nحساب دمو؛ معاملات واقعی خاموش"
         )
     if event_type == "LIMIT_FILLED":
         return (
