@@ -115,6 +115,21 @@ def test_liquidity_config_rejects_quality_score_out_of_range():
         LiquidityConfig(min_quality_score=100.1)
 
 
+def test_old_two_bar_default_is_migrated_to_pine_eight_bar_window(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "legacy.sqlite3")
+    store = LiquidityStore(path)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO liquidity_state(key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            ("config", '{"confirmation_window":2}'),
+        )
+    _, config, _, _ = store.load()
+    assert config.confirmation_window == 8
+
+
 def test_strategy_requires_pullback_then_a_separate_confirmation_candle():
     cfg = LiquidityConfig(
         ema_length=3, use_ema_filter=False, pivot_length=2, atr_length=2,
