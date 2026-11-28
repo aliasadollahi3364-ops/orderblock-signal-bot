@@ -80,7 +80,7 @@ def test_liquidity_scanner_requests_only_15m_and_only_manual_symbols(tmp_path):
     scanner = LiquidityScanner(market_data, LiquidityDemoAccount(), LiquidityConfig(), store)
     scanner.scan_once(["BTC"])
     assert market_data.calls
-    assert all(call[1] == "15m" for call in market_data.calls)
+    assert {call[1] for call in market_data.calls} == {"15m", "1h"}
     assert all(call[0] == "BTC/USDT" for call in market_data.calls)
 
 
@@ -164,3 +164,30 @@ def test_strategy_requires_pullback_then_a_separate_confirmation_candle():
 
 def test_liquidity_confirmation_window_matches_pine_default():
     assert LiquidityConfig().confirmation_window == 8
+
+
+
+def test_hourly_ema_map_uses_only_fully_closed_1h_candles():
+    from app.liquidity import HTF_MS, _closed_hourly_ema_map
+
+    hourly = [
+        Candle(0 * HTF_MS, 100, 101, 99, 100, 1),
+        Candle(1 * HTF_MS, 110, 111, 109, 110, 1),
+        Candle(2 * HTF_MS, 120, 121, 119, 120, 1),
+    ]
+    entries = [
+        Candle(2 * HTF_MS - BAR_MS, 100, 101, 99, 100, 1),
+        Candle(2 * HTF_MS, 100, 101, 99, 100, 1),
+        Candle(3 * HTF_MS, 100, 101, 99, 100, 1),
+    ]
+    mapped = _closed_hourly_ema_map(hourly, entries, 2)
+    assert 2 * HTF_MS - BAR_MS not in mapped
+    assert mapped[2 * HTF_MS] == pytest.approx(105.0)
+    assert mapped[3 * HTF_MS] == pytest.approx(115.0)
+
+
+def test_enabled_hourly_ema_filter_blocks_entries_without_closed_hourly_data():
+    cfg = LiquidityConfig(use_ema_filter=True, ema_length=2, pivot_length=2, atr_length=2)
+    engine = LiquiditySweepStrategy("BTC/USDT", cfg)
+    bars = [Candle(i * BAR_MS, 100, 102, 98, 101, 10) for i in range(10)]
+    assert all(engine.on_bar(bar, None) is None for bar in bars)
