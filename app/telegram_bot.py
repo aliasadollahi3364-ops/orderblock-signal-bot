@@ -1,4 +1,4 @@
-"""Telegram interface for the preserved demo account and Iranian 18k gold module."""
+"""Telegram interface for the WEEX demo trading bot."""
 from __future__ import annotations
 
 import asyncio
@@ -24,7 +24,6 @@ MAIN_MENU = ReplyKeyboardMarkup(
         ["/liquidity"],
         ["♻️ ریست دمو نقدینگی"],
         ["⚙️ تنظیمات کلی استراتژی"],
-        ["🥇 همه اطلاعات طلا"],
         ["/help", "/menu"],
     ],
     resize_keyboard=True,
@@ -82,9 +81,7 @@ async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if not await _authorized(update, context):
         return
     text = (update.effective_message.text or "").strip()
-    if text == "🥇 همه اطلاعات طلا":
-        await gold_status(update, context)
-    elif text == "⚙️ تنظیمات کلی استراتژی":
+    if text == "⚙️ تنظیمات کلی استراتژی":
         await strategy_settings(update, context)
     elif text == "♻️ ریست دمو نقدینگی":
         await liquidity_reset_requested(update, context)
@@ -97,7 +94,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _authorized(update, context):
         await _reply_temporary(
             update, context,
-            "ربات آماده است. استراتژی اصلی اردربلاک و استراتژی مستقل جمع‌آوری نقدینگی (۱۵ دقیقه) فعال هستند؛ تحلیل طلا نیز جداگانه اجرا می‌شود.\n"
+            "ربات آماده است. استراتژی اصلی اردربلاک و استراتژی مستقل جمع‌آوری نقدینگی (۱۵ دقیقه) فعال هستند.\n"
             "برای افزودن ارز فقط نام آن را بفرست، مثلاً BTC یا RENDER؛ فهرست: /symbols | حذف: /remove BTCUSDT\n"
             "ورودها مستقیم و فقط در حساب دمو هستند؛ معامله واقعی خاموش است.",
             reply_markup=MAIN_MENU,
@@ -109,7 +106,6 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _reply_temporary(
             update, context,
             "وضعیت ربات: فعال\n"
-            "تحلیل طلا: " + ("فعال" if runtime.gold_market is not None else "در انتظار کلید API") + "\n"
             "حساب دمو: فعال\n"
             f"اسکن WEEX: {runtime.scanner_state} | نمادهای دستی: {len(runtime.manual_symbols)}\n"
             f"اسکن جمع‌آوری نقدینگی: {runtime.liquidity_scanner_state} | تایم‌فریم: ۱۵ دقیقه\n"
@@ -538,26 +534,11 @@ async def strategy_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         await _reply_temporary(update, context, f"تنظیم انجام نشد: {exc}")
 
 
-async def gold_status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not await _authorized(update, context):
-        return
-    service = runtime.gold_market
-    if service is None:
-        await _reply_temporary(
-            update, context,
-            "🥇 تحلیل طلای ۱۸ عیار هنوز فعال نشده است.\n"
-            "برای فعال‌سازی، کلید TALASANJ_API_KEY را در متغیرهای خصوصی HOKAS ثبت کن.\n"
-            "کلید API را در چت ارسال نکن.",
-        )
-        return
-    await _reply_temporary(update, context, service.status_text())
-
-
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _authorized(update, context):
         await _reply_temporary(
             update, context,
-            "/start - شروع\n/status - وضعیت ربات\n/gold - وضعیت تحلیل طلای ۱۸ عیار\n"
+            "/start - شروع\n/status - وضعیت ربات\n"
             "/demo - موجودی حساب دمو\n/open - معاملات باز دمو\n/stats - آمار دمو\n"
             "/panel - پنل حساب دمو\n/history - تاریخچه دمو\n"
             "فقط نام ارز را بفرست - افزودن نماد دستی (مثلاً BTC یا RENDER)\n/add نماد - افزودن با دستور\n/remove نماد - حذف نماد\n/symbols - فهرست نمادها\n"
@@ -576,7 +557,7 @@ def build_telegram_application(token: str, allowed_chat_id: str) -> Application:
     application = ApplicationBuilder().token(token).build()
     application.bot_data["allowed_chat_id"] = allowed_chat_id
     for command, callback in (
-        ("start", start), ("menu", menu), ("status", status), ("gold", gold_status),
+        ("start", start), ("menu", menu), ("status", status),
         ("demo", demo), ("open", open_positions), ("panel", demo_panel),
         ("history", trade_history), ("stats", stats), ("help", help_command),
         ("add", add_symbol), ("remove", remove_symbol), ("symbols", list_symbols),

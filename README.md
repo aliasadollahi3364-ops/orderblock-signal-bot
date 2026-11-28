@@ -50,15 +50,6 @@ Install dependencies with `pip install -r requirements.txt`, copy `.env.example`
 
 The project includes the strategy engine, demo ledger, two-stage scanner, read-only API, basic Telegram commands, and SQLite persistence. Automated tests and live WEEX verification must be run before relying on it. No live trading functionality is implemented.
 
-
-## Iranian 18k gold investment analysis
-
-An independent Telegram module samples Talasanj prices for 18k gold, the free-market USD rate, and the global ounce. It calculates the theoretical 18k gram price, compares it with the reported local price, and sends a once-daily Tehran-time report (default 10:00). Immediate buy alerts require both a BUY signal from the existing 4H order-block / 15m strategy and a market score of at least 65/100. It never selects a gold fund, opens a crypto demo position, or submits any order.
-
-Set `TALASANJ_API_KEY` privately in the hosting environment. Optional settings: `GOLD_POLL_SECONDS` (default 20) and `GOLD_DAILY_REPORT_HOUR` (default 10, Tehran time). The free Talasanj API key can be created through `@taalasanj_bot`; attribution is included in reports.
-
-The existing strategy's 4H SMA200 filter is not disabled. Talasanj's intraday history is limited, so the gold strategy must first collect 200 closed 4H candles locally (roughly 34 days of continuous data) before it can issue confirmed strategy alerts. Daily valuation reports can start as soon as live prices arrive.
-
 ## Independent liquidity-sweep strategy
 
 The supplied `مناطق ورود نقدینگی` Pine v6 indicator is implemented as a separate scanner in `app/liquidity.py`. It reads only the user's manually selected WEEX symbols. Entry logic runs on **15-minute candles**; the enabled-by-default EMA 50 direction filter is calculated from the latest fully closed **1-hour candle** (above EMA: buys only; below EMA: sells only; missing hourly EMA: no entry). Defaults also include a disabled session filter, 5-bar pivots, 20 stored liquidity levels, a mandatory pullback candle followed by a separate confirmation candle within an 8-bar window, 0.15 ATR pullback tolerance, 10-bar signal cooldown, ATR 14, stop at 1.5 ATR and one take-profit at 3R. The optional session filter uses Tokyo, London and New York local time zones with daylight-saving changes.
