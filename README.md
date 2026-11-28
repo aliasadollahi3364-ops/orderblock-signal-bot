@@ -61,7 +61,7 @@ The existing strategy's 4H SMA200 filter is not disabled. Talasanj's intraday hi
 
 ## Independent liquidity-sweep strategy
 
-The supplied `مناطق ورود نقدینگی` Pine v6 indicator is implemented as a separate scanner in `app/liquidity.py`. It evaluates **15-minute candles only** and reads only the user's manually selected WEEX symbols. Its defaults mirror the indicator: EMA 50 filter enabled, session filter disabled, 5-bar pivots, 20 stored liquidity levels, a 2-bar confirmation window, 10-bar signal cooldown, ATR 14, stop at 1.5 ATR and one take-profit at 3R. The optional session filter uses Tokyo, London and New York local time zones with daylight-saving changes.
+The supplied `مناطق ورود نقدینگی` Pine v6 indicator is implemented as a separate scanner in `app/liquidity.py`. It evaluates **15-minute candles only** and reads only the user's manually selected WEEX symbols. Its defaults mirror the indicator: EMA 50 filter enabled, session filter disabled, 5-bar pivots, 20 stored liquidity levels, a mandatory pullback candle followed by a separate confirmation candle within an 8-bar window, 0.15 ATR pullback tolerance, 10-bar signal cooldown, ATR 14, stop at 1.5 ATR and one take-profit at 3R. The optional session filter uses Tokyo, London and New York local time zones with daylight-saving changes.
 
 This scanner has its own SQLite namespace and demo ledger; it does not write to the original OB/trendline account tables. Its demo starts at 100 USDT and reserves 5 USDT margin per position at 5x leverage (25 USDT notional). Each position has one stop and one take-profit, with stop priority if both levels are touched in the same candle. No exchange order endpoint is used.
 
