@@ -395,7 +395,7 @@ def _closed_hourly_ema_map(hourly_bars: list[Candle], entry_bars: list[Candle], 
     current: float | None = None
     for bar in entry_bars:
         entry_close = bar.timestamp + BAR_MS
-        while cursor < len(closes) and closes[cursor][0] <= entry_close:
+        while cursor < len(closes) and closes[cursor][0] < entry_close:
             current = closes[cursor][1]
             cursor += 1
         if current is not None:
@@ -409,8 +409,25 @@ class LiquidityScanner:
                  store: LiquidityStore, enabled=True, cursors=None,
                  on_signal: Callable | None=None, on_trade_event: Callable | None=None):
         self.market_data,self.account,self.config,self.store=market_data,account,config,store
+        import threading
         self.enabled=enabled; self.cursors=cursors or {}; self.on_signal=on_signal; self.on_trade_event=on_trade_event
+        self._lock = threading.RLock()
+
+    def reset_demo_account(self):
+        """Reset only this strategy's demo ledger while preserving its settings and scan cursor."""
+        with self._lock:
+            self.account = LiquidityDemoAccount(
+                initial_balance=100.0, margin_per_trade=5.0, leverage=5.0,
+                fee_rate=self.account.fee_rate,
+            )
+            self.store.save(self.account, self.config, self.enabled, self.cursors)
+            return self.account
+
     def scan_once(self, symbols: list[str]):
+        with self._lock:
+            return self._scan_once_locked(symbols)
+
+    def _scan_once_locked(self, symbols: list[str]):
         if not self.enabled: return {"symbols":0,"signals":0,"events":0,"errors":0}
         signals=events=errors=scanned=0; now=int(time.time()*1000)
         requested=list(dict.fromkeys([*symbols,*(p.symbol for p in self.account.open_positions)]))
