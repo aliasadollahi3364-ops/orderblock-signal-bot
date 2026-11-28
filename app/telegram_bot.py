@@ -215,14 +215,10 @@ async def stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await _reply_temporary(update, context, _performance_panel_text())
 
 
-async def demo_panel
-
 async def demo_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _authorized(update, context):
         await _reply_temporary(update, context, _performance_panel_text())
 
-
-async def trade_history
 
 async def trade_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _authorized(update, context):
