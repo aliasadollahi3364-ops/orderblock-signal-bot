@@ -80,7 +80,7 @@ def test_liquidity_scanner_requests_only_15m_and_only_manual_symbols(tmp_path):
     scanner = LiquidityScanner(market_data, LiquidityDemoAccount(), LiquidityConfig(), store)
     scanner.scan_once(["BTC"])
     assert market_data.calls
-    assert all(call[1] == "15m" for call in market_data.calls)
+    assert {call[1] for call in market_data.calls} == {"15m", "1h"}
     assert all(call[0] == "BTC/USDT" for call in market_data.calls)
 
 
@@ -164,3 +164,63 @@ def test_strategy_requires_pullback_then_a_separate_confirmation_candle():
 
 def test_liquidity_confirmation_window_matches_pine_default():
     assert LiquidityConfig().confirmation_window == 8
+
+
+
+def test_hourly_ema_map_uses_only_fully_closed_1h_candles():
+    from app.liquidity import HTF_MS, _closed_hourly_ema_map
+
+    hourly = [
+        Candle(0 * HTF_MS, 100, 101, 99, 100, 1),
+        Candle(1 * HTF_MS, 110, 111, 109, 110, 1),
+        Candle(2 * HTF_MS, 120, 121, 119, 120, 1),
+    ]
+    entries = [
+        Candle(2 * HTF_MS - BAR_MS, 100, 101, 99, 100, 1),
+        Candle(2 * HTF_MS, 100, 101, 99, 100, 1),
+        Candle(3 * HTF_MS, 100, 101, 99, 100, 1),
+    ]
+    mapped = _closed_hourly_ema_map(hourly, entries, 2)
+    assert 2 * HTF_MS - BAR_MS not in mapped
+    assert 2 * HTF_MS - BAR_MS not in mapped
+    assert mapped[2 * HTF_MS] == pytest.approx(105.0)
+    assert mapped[3 * HTF_MS] == pytest.approx(115.0)
+
+
+def test_enabled_hourly_ema_filter_blocks_entries_without_closed_hourly_data():
+    cfg = LiquidityConfig(use_ema_filter=True, ema_length=2, pivot_length=2, atr_length=2)
+    engine = LiquiditySweepStrategy("BTC/USDT", cfg)
+    bars = [Candle(i * BAR_MS, 100, 102, 98, 101, 10) for i in range(10)]
+    assert all(engine.on_bar(bar, None) is None for bar in bars)
+
+
+def test_liquidity_demo_reset_clears_only_ledger_and_preserves_strategy_settings(tmp_path):
+    store = LiquidityStore(str(tmp_path / "reset.sqlite3"))
+    account = LiquidityDemoAccount(fee_rate=0)
+    account.open_position(make_signal())
+    account.process_candle("BTC/USDT", high=107, low=100, timestamp=BAR_MS * 2)
+    config = LiquidityConfig(use_session_filter=True, min_quality_score=75)
+    cursors = {"BTC/USDT": BAR_MS * 20}
+    store.save(account, config, True, cursors)
+
+    restored, restored_config, enabled, restored_cursors = store.load()
+    class Market:
+        pass
+    scanner = LiquidityScanner(Market(), restored, restored_config, store, enabled, restored_cursors)
+    reset = scanner.reset_demo_account()
+
+    assert reset.initial_balance == pytest.approx(100.0)
+    assert reset.balance == pytest.approx(100.0)
+    assert reset.positions == {}
+    assert reset.history == []
+    assert reset.events == []
+    assert reset.realized_pnl == pytest.approx(0.0)
+    saved, saved_config, saved_enabled, saved_cursors = store.load()
+    assert saved.balance == pytest.approx(100.0)
+    assert saved.positions == {}
+    assert saved.history == []
+    assert saved.events == []
+    assert saved_config.min_quality_score == pytest.approx(75)
+    assert saved_config.use_session_filter is True
+    assert saved_enabled is True
+    assert saved_cursors == cursors

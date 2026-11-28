@@ -454,7 +454,7 @@ async def run_liquidity_scanner(settings: Settings) -> None:
         on_trade_event=on_trade_event,
     )
     runtime.liquidity_scanner = scanner
-    logger.info("Liquidity sweep scanner started; 15m only; manual WEEX symbols; separate demo account.")
+    logger.info("Liquidity sweep scanner started; 1h EMA50 filter + 15m entries; manual WEEX symbols; separate demo account.")
     try:
         while True:
             scanner.config = runtime.liquidity_config or scanner.config
