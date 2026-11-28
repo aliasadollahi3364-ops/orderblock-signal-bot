@@ -225,6 +225,15 @@ def _assert_closed_trade_snapshot_survives_restart(tmp_path, exit_kind):
             "time": "1970-01-01T00:45:00+00:00",
             "realized_pnl": position.realized_pnl,
         })
+    final_event = exit_events[-1]
+    final_pnl = float(position.realized_pnl)
+    events.append({
+        "symbol": "BTC/USDT", "side": "LONG", "type": "POSITION_CLOSED",
+        "exit_type": final_event["type"], "entry": position.entry,
+        "price": final_event["price"], "opened_at": position.opened_at,
+        "time": "1970-01-01T00:45:00+00:00", "realized_pnl": final_pnl,
+        "outcome": "WIN" if final_pnl > 1e-9 else "LOSS" if final_pnl < -1e-9 else "BREAKEVEN",
+    })
     cancelled = book.cancel(
         "BTC/USDT", 2_700_000, "پوزیشن بسته شد؛ لیمیت باقیمانده لغو شد",
     )
@@ -250,12 +259,12 @@ def _assert_closed_trade_snapshot_survives_restart(tmp_path, exit_kind):
     assert restored_book.setups["BTC/USDT"].limits[1].status is PendingStatus.CANCELLED
 
     pending = restarted_store.load_notification_outbox()
-    assert {item["event"]["type"] for item in pending} == set(expected_exit_types) | {"LIMIT_CANCELLED"}
-    assert len(pending) == len(expected_exit_types) + 1
+    assert {item["event"]["type"] for item in pending} == {"POSITION_CLOSED", "LIMIT_CANCELLED"}
+    assert len(pending) == 2
 
     # Re-saving the same closed snapshot after restart cannot duplicate exit alerts.
     restarted_store.save_runtime_state(restored_account, restored_events, restored_book)
-    assert len(restarted_store.load_notification_outbox()) == len(expected_exit_types) + 1
+    assert len(restarted_store.load_notification_outbox()) == 2
 
 
 def test_stop_close_and_cancel_are_restored_atomically_after_restart(tmp_path):
@@ -439,6 +448,15 @@ def _assert_two_filled_legs_exit_survives_restart(tmp_path, exit_kind):
             "time": "1970-01-01T01:00:00+00:00",
             "realized_pnl": restored.realized_pnl,
         })
+    final_event = exit_events[-1]
+    final_pnl = float(restored.realized_pnl)
+    restored_events.append({
+        "symbol": "BTC/USDT", "side": "LONG", "type": "POSITION_CLOSED",
+        "exit_type": final_event["type"], "entry": restored.entry,
+        "price": final_event["price"], "opened_at": restored.opened_at,
+        "time": "1970-01-01T01:00:00+00:00", "realized_pnl": final_pnl,
+        "outcome": "WIN" if final_pnl > 1e-9 else "LOSS" if final_pnl < -1e-9 else "BREAKEVEN",
+    })
     restarted_store.save_runtime_state(restored_account, restored_events, restored_book)
 
     final_store = SQLiteStore(db_path)
@@ -458,7 +476,7 @@ def _assert_two_filled_legs_exit_survives_restart(tmp_path, exit_kind):
     assert sorted(e["type"] for e in final_events if e["type"] in {"STOP", "TP1", "TP2", "TP3"}) == sorted(expected)
 
     outbox = final_store.load_notification_outbox()
-    assert sorted(item["event"]["type"] for item in outbox) == sorted(["LIMIT_FILLED", "LIMIT_FILLED"] + expected)
+    assert sorted(item["event"]["type"] for item in outbox) == sorted(["LIMIT_FILLED", "LIMIT_FILLED", "POSITION_CLOSED"])
     final_store.save_runtime_state(final_account, final_events, final_book)
     assert len(final_store.load_notification_outbox()) == len(outbox)
 
