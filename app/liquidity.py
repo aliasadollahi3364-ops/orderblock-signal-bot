@@ -26,7 +26,8 @@ class LiquidityConfig:
     min_quality_score: float = 70.0
     require_bullish_body: bool = True
     require_bearish_body: bool = True
-    confirmation_window: int = 2
+    confirmation_window: int = 8
+    pullback_tolerance_atr: float = 0.15
     require_midline_break: bool = True
     signal_cooldown_bars: int = 10
     atr_length: int = 14
@@ -37,10 +38,12 @@ class LiquidityConfig:
     def __post_init__(self):
         if min(self.ema_length, self.pivot_length, self.atr_length) < 1:
             raise ValueError("EMA, pivot and ATR lengths must be positive")
-        if self.stored_levels < 5 or not 0 <= self.confirmation_window <= 10:
+        if self.stored_levels < 5 or not 2 <= self.confirmation_window <= 20:
             raise ValueError("Invalid liquidity storage or confirmation window")
         if self.signal_cooldown_bars < 0 or self.min_sweep_distance_atr < 0:
             raise ValueError("Invalid cooldown or sweep distance")
+        if not 0.01 <= self.pullback_tolerance_atr <= 1.0:
+            raise ValueError("Pullback tolerance must be between 0.01 and 1.0 ATR")
         if not 0 <= self.min_quality_score <= 100:
             raise ValueError("Minimum quality score must be between 0 and 100")
         if self.take_profit_rr not in {1.5, 2.0, 3.0, 4.0, 5.0, 6.0} or self.stop_loss_atr_multiplier <= 0:
@@ -67,6 +70,7 @@ class _Pending:
     mid: float
     level: float
     score: float
+    pullback_seen: bool = False
 
 class LiquiditySweepStrategy:
     """Closed-bar port of the supplied Pine v6 liquidity-sweep indicator."""
@@ -172,18 +176,50 @@ class LiquiditySweepStrategy:
             sweep_score = self._score(upper_pct, body_pct, range_atr, bear_ema, bear_reclaim, bear_mid_now)
             if sweep_score >= c.min_quality_score:
                 self.pending_bear = _Pending(i, bar.high, bar.low, mid, high_hit[0], sweep_score)
-        bull_open = self.pending_bull is not None and i - self.pending_bull.index <= c.confirmation_window
-        bear_open = self.pending_bear is not None and i - self.pending_bear.index <= c.confirmation_window
+        bull_age = i - self.pending_bull.index if self.pending_bull is not None else None
+        bear_age = i - self.pending_bear.index if self.pending_bear is not None else None
+        bull_open = self.pending_bull is not None and 1 <= bull_age <= c.confirmation_window
+        bear_open = self.pending_bear is not None and 1 <= bear_age <= c.confirmation_window
+
+        # Match Pine's two distinct stages: first record a pullback candle,
+        # then permit a later candle to confirm the entry.
+        pullback_tolerance = atr * c.pullback_tolerance_atr
+        bull_pullback_touch = bool(
+            bull_open and self.pending_bull is not None
+            and bar.low <= self.pending_bull.level + pullback_tolerance
+            and bar.low >= self.pending_bull.level - pullback_tolerance
+            and bar.close >= self.pending_bull.level
+        )
+        bear_pullback_touch = bool(
+            bear_open and self.pending_bear is not None
+            and bar.high >= self.pending_bear.level - pullback_tolerance
+            and bar.high <= self.pending_bear.level + pullback_tolerance
+            and bar.close <= self.pending_bear.level
+        )
+        # Read readiness before marking the current bar as the pullback bar.
+        bull_pullback_ready = bool(self.pending_bull and self.pending_bull.pullback_seen)
+        bear_pullback_ready = bool(self.pending_bear and self.pending_bear.pullback_seen)
+        if bull_pullback_touch and self.pending_bull is not None:
+            self.pending_bull.pullback_seen = True
+        if bear_pullback_touch and self.pending_bear is not None:
+            self.pending_bear.pullback_seen = True
+
         long_ok = not c.use_ema_filter or bar.close > ema
         short_ok = not c.use_ema_filter or bar.close < ema
         bull_body = not c.require_bullish_body or bar.close > bar.open
         bear_body = not c.require_bearish_body or bar.close < bar.open
         bull_mid = not c.require_midline_break or (self.pending_bull is not None and bar.close > self.pending_bull.mid)
         bear_mid = not c.require_midline_break or (self.pending_bear is not None and bar.close < self.pending_bear.mid)
+        bull_score_ok = self.pending_bull is not None and self.pending_bull.score >= c.min_quality_score
+        bear_score_ok = self.pending_bear is not None and self.pending_bear.score >= c.min_quality_score
         cooldown = self.last_signal_bar is None or i - self.last_signal_bar > c.signal_cooldown_bars
         session = not c.use_session_filter or self._session_allowed(bar.timestamp)
-        buy = bull_open and bull_body and long_ok and bull_mid and cooldown and session
-        sell = bear_open and bear_body and short_ok and bear_mid and cooldown and session and not buy
+        buy = (bull_open and bull_pullback_ready and bull_score_ok
+               and self.pending_bull is not None and bar.close > self.pending_bull.level
+               and bull_body and long_ok and bull_mid and cooldown and session)
+        sell = (bear_open and bear_pullback_ready and bear_score_ok
+                and self.pending_bear is not None and bar.close < self.pending_bear.level
+                and bear_body and short_ok and bear_mid and cooldown and session and not buy)
         signal = None
         if buy or sell:
             pending = self.pending_bull if buy else self.pending_bear
@@ -302,6 +338,10 @@ class LiquidityStore:
                 [LiquidityPosition(**x) for x in data.get("history",[])],data.get("events",[]))
         else: account = LiquidityDemoAccount()
         cfg_data = json.loads(rows["config"]) if "config" in rows else {}
+        # Older bot builds persisted 2 as the hard-coded confirmation default.
+        # The supplied Pine v6 source now defaults to 8; migrate that old default.
+        if cfg_data.get("confirmation_window") == 2:
+            cfg_data["confirmation_window"] = 8
         allowed = set(LiquidityConfig.__dataclass_fields__)
         config = LiquidityConfig(**{k:v for k,v in cfg_data.items() if k in allowed})
         cursors = {str(k):int(v) for k,v in json.loads(rows.get("cursors","{}")).items()}
