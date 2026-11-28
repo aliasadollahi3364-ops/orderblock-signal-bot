@@ -1,5 +1,6 @@
 import pytest
-from app.scanner import _active_ob_distance, _to_candles
+from app.demo import DemoAccount, Side
+from app.scanner import _active_ob_distance, _closed_trade_record, _to_candles
 from app.strategy import Candle, OrderBlock, OrderBlockStrategy
 
 
@@ -652,3 +653,16 @@ def test_short_first_limit_survives_rebound_before_deeper_second_limit_fills(mon
     assert fills[0]["average_entry"] == pytest.approx(104)
     assert fills[1]["average_entry"] == pytest.approx(position.entry)
     assert fills[1]["margin_allocated"] == pytest.approx(10.0)
+
+
+def test_closed_trade_summary_is_created_from_the_final_exit_only():
+    account = DemoAccount(fee_rate=0)
+    position = account.open_position("BTC/USDT", Side.LONG, 100.0, 98.0)
+    account.process_candle(high=102.0, low=100.5, symbol="BTC/USDT")
+    events = account.process_candle(high=100.2, low=99.8, symbol="BTC/USDT")
+    assert position.closed is True
+    summary = _closed_trade_record(position, "2026-11-28T12:00:00+00:00", events)
+    assert summary["type"] == "POSITION_CLOSED"
+    assert summary["exit_type"] == "BREAK_EVEN_STOP"
+    assert summary["outcome"] in {"WIN", "LOSS", "BREAKEVEN"}
+    assert summary["realized_pnl"] == pytest.approx(position.realized_pnl)
