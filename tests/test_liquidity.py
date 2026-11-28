@@ -182,6 +182,7 @@ def test_hourly_ema_map_uses_only_fully_closed_1h_candles():
     ]
     mapped = _closed_hourly_ema_map(hourly, entries, 2)
     assert 2 * HTF_MS - BAR_MS not in mapped
+    assert mapped[2 * HTF_MS - BAR_MS] == pytest.approx(105.0)
     assert mapped[2 * HTF_MS] == pytest.approx(105.0)
     assert mapped[3 * HTF_MS] == pytest.approx(115.0)
 
@@ -191,3 +192,35 @@ def test_enabled_hourly_ema_filter_blocks_entries_without_closed_hourly_data():
     engine = LiquiditySweepStrategy("BTC/USDT", cfg)
     bars = [Candle(i * BAR_MS, 100, 102, 98, 101, 10) for i in range(10)]
     assert all(engine.on_bar(bar, None) is None for bar in bars)
+
+
+def test_liquidity_demo_reset_clears_only_ledger_and_preserves_strategy_settings(tmp_path):
+    store = LiquidityStore(str(tmp_path / "reset.sqlite3"))
+    account = LiquidityDemoAccount(fee_rate=0)
+    account.open_position(make_signal())
+    account.process_candle("BTC/USDT", high=107, low=100, timestamp=BAR_MS * 2)
+    config = LiquidityConfig(use_session_filter=True, min_quality_score=75)
+    cursors = {"BTC/USDT": BAR_MS * 20}
+    store.save(account, config, True, cursors)
+
+    restored, restored_config, enabled, restored_cursors = store.load()
+    class Market:
+        pass
+    scanner = LiquidityScanner(Market(), restored, restored_config, store, enabled, restored_cursors)
+    reset = scanner.reset_demo_account()
+
+    assert reset.initial_balance == pytest.approx(100.0)
+    assert reset.balance == pytest.approx(100.0)
+    assert reset.positions == {}
+    assert reset.history == []
+    assert reset.events == []
+    assert reset.realized_pnl == pytest.approx(0.0)
+    saved, saved_config, saved_enabled, saved_cursors = store.load()
+    assert saved.balance == pytest.approx(100.0)
+    assert saved.positions == {}
+    assert saved.history == []
+    assert saved.events == []
+    assert saved_config.min_quality_score == pytest.approx(75)
+    assert saved_config.use_session_filter is True
+    assert saved_enabled is True
+    assert saved_cursors == cursors
