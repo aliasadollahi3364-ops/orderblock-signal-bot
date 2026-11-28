@@ -115,8 +115,26 @@ def test_liquidity_config_rejects_quality_score_out_of_range():
         LiquidityConfig(min_quality_score=100.1)
 
 
-def test_strategy_detects_confirmed_pivot_low_sweep():
-    cfg = LiquidityConfig(ema_length=3, use_ema_filter=False, pivot_length=2, atr_length=2)
+def test_old_two_bar_default_is_migrated_to_pine_eight_bar_window(tmp_path):
+    import sqlite3
+
+    path = str(tmp_path / "legacy.sqlite3")
+    store = LiquidityStore(path)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO liquidity_state(key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            ("config", '{"confirmation_window":2}'),
+        )
+    _, config, _, _ = store.load()
+    assert config.confirmation_window == 8
+
+
+def test_strategy_requires_pullback_then_a_separate_confirmation_candle():
+    cfg = LiquidityConfig(
+        ema_length=3, use_ema_filter=False, pivot_length=2, atr_length=2,
+        min_quality_score=70, pullback_tolerance_atr=0.15,
+    )
     engine = LiquiditySweepStrategy("BTC/USDT", cfg)
     bars = [
         Candle(0 * BAR_MS, 100, 102, 99, 101, 10),
@@ -124,12 +142,23 @@ def test_strategy_detects_confirmed_pivot_low_sweep():
         Candle(2 * BAR_MS, 100, 101, 95, 99, 10),
         Candle(3 * BAR_MS, 99, 102, 98, 101, 10),
         Candle(4 * BAR_MS, 101, 103, 99, 102, 10),
+        # Liquidity sweep and reclaim. This candle must not trigger an entry.
         Candle(5 * BAR_MS, 97, 100, 94, 99, 10),
+        # Pullback to the swept level. This candle only arms confirmation.
+        Candle(6 * BAR_MS, 95.2, 96.5, 95.0, 95.8, 10),
+        # Separate bullish confirmation above the sweep candle midpoint.
+        Candle(7 * BAR_MS, 97.2, 99.0, 96.8, 98.5, 10),
     ]
     signals = [engine.on_bar(bar) for bar in bars]
-    found = signals[-1]
+    assert signals[5] is None
+    assert signals[6] is None
+    found = signals[7]
     assert found is not None
     assert found.side == "BUY"
-    assert found.entry == 99
+    assert found.entry == 98.5
     assert found.stop < found.entry < found.target
     assert found.risk_reward == 3.0
+
+
+def test_liquidity_confirmation_window_matches_pine_default():
+    assert LiquidityConfig().confirmation_window == 8
