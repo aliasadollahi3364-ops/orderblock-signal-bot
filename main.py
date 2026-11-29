@@ -13,7 +13,6 @@ from app.charting import make_signal_chart
 from app.config import Settings
 from app.demo import DemoAccount
 from app.market_data import WeexMarketData
-from app.liquidity import LiquidityScanner, LiquidityStore
 from app.scanner import AutomaticScanner, open_demo_from_signal
 from app.runtime import runtime
 from app.storage import SQLiteStore
@@ -289,105 +288,6 @@ async def run_crypto_scanner(settings: Settings) -> None:
             await bot.shutdown()
 
 
-async def run_liquidity_scanner(settings: Settings) -> None:
-    """Independent 15m liquidity-sweep scanner with its own fixed-margin demo ledger."""
-    market_data = WeexMarketData(settings.exchange_id, settings.quote_currency)
-    store = runtime.liquidity_store or LiquidityStore(settings.database_path)
-    if runtime.liquidity_account is None:
-        account, config, enabled, cursors = store.load()
-        runtime.liquidity_account = account
-        runtime.liquidity_config = config
-        runtime.liquidity_enabled = enabled
-        runtime.liquidity_cursors = cursors
-    account = runtime.liquidity_account
-    config = runtime.liquidity_config
-    enabled = runtime.liquidity_enabled
-    cursors = runtime.liquidity_cursors
-    runtime.liquidity_store = store
-    loop = asyncio.get_running_loop()
-    bot = Bot(token=settings.telegram_bot_token) if settings.telegram_bot_token and settings.telegram_chat_id else None
-    if bot is not None:
-        try:
-            await bot.initialize()
-        except Exception:
-            logger.exception("Liquidity Telegram notifications unavailable; scanning continues.")
-            bot = None
-
-    def notify(message: str) -> None:
-        if bot is None:
-            return
-        future = asyncio.run_coroutine_threadsafe(
-            bot.send_message(chat_id=settings.telegram_chat_id, text=message), loop
-        )
-        def report_error(done):
-            try:
-                done.result()
-            except Exception:
-                logger.exception("Liquidity Telegram notification failed.")
-        future.add_done_callback(report_error)
-
-    def on_signal(signal, position) -> None:
-        notify(
-            f"💧 سیگنال جمع‌آوری نقدینگی | {signal.symbol}\n"
-            f"جهت: {signal.side} | تایم‌فریم: ۱۵ دقیقه\n"
-            f"ورود: {signal.entry:.8g}\n"
-            f"حد ضرر: {signal.stop:.8g}\n"
-            f"حد سود: {signal.target:.8g} ({signal.risk_reward:g}R)\n"
-            f"EMA: {signal.ema:.8g} | ATR: {signal.atr:.8g}\n"
-            f"امتیاز کیفیت: {signal.score:.1f}/100\n"
-            + ("ثبت در حساب دمو مستقل انجام شد.\n" if position is not None else
-               "سیگنال صادر شد؛ ثبت دمو به دلیل محدودیت مارجین انجام نشد.\n")
-            + "مارجین ثابت: ۵ USDT | اهرم: ۵x | ارزش اسمی: ۲۵ USDT\n"
-            + "فقط دمو؛ معامله واقعی خاموش."
-        )
-
-    def on_trade_event(event: dict) -> None:
-        pnl = float(event.get("realized_pnl", 0.0))
-        outcome = "سودده 🟢" if pnl > 1e-9 else "ضررده 🔴" if pnl < -1e-9 else "سربه‌سر ⚪"
-        closed_positions = list(account.history) + [p for p in account.positions.values() if p.closed]
-        pnls = [float(p.realized_pnl) for p in closed_positions]
-        wins = sum(1 for value in pnls if value > 1e-9)
-        losses = sum(1 for value in pnls if value < -1e-9)
-        breakeven = len(pnls) - wins - losses
-        gross_profit = sum(value for value in pnls if value > 0)
-        gross_loss = sum(value for value in pnls if value < 0)
-        win_rate = wins / len(pnls) * 100 if pnls else 0.0
-        notify(
-            f"💧 پوزیشن بسته شد | استراتژی جمع‌آوری نقدینگی\n"
-            f"نماد: {event.get('symbol', '')} | جهت: {event.get('side', '')}\n"
-            f"نتیجه: {outcome}\nورود: {event.get('entry', 0):.8g} | خروج: {event.get('price', 0):.8g}\n"
-            f"نوع خروج: {event.get('type', 'CLOSED')}\n"
-            f"سود/زیان این معامله: {pnl:+.4f} USDT\n"
-            f"موجودی فعلی: {float(account.balance or 0):.2f} USDT\n"
-            f"آمار کل: {len(pnls)} بسته | {wins} سود | {losses} ضرر | {breakeven} سربه‌سر\n"
-            f"درصد برد: {win_rate:.1f}% | مجموع سود: {gross_profit:+.4f} | مجموع ضرر: {gross_loss:+.4f} USDT\n"
-            f"سود/زیان خالص کل: {sum(pnls):+.4f} USDT\n"
-            "حساب دمو مستقل؛ معاملات واقعی خاموش."
-        )
-
-    scanner = LiquidityScanner(
-        market_data=market_data, account=account, config=config, store=store,
-        enabled=enabled, cursors=cursors, on_signal=on_signal,
-        on_trade_event=on_trade_event,
-    )
-    runtime.liquidity_scanner = scanner
-    logger.info("Liquidity sweep scanner started; 1h EMA50 filter + 15m entries; manual WEEX symbols; separate demo account.")
-    try:
-        while True:
-            scanner.config = runtime.liquidity_config or scanner.config
-            scanner.enabled = runtime.liquidity_enabled
-            runtime.liquidity_scanner_state = "RUNNING" if scanner.enabled else "PAUSED"
-            summary = await asyncio.to_thread(scanner.scan_once, list(runtime.manual_symbols))
-            runtime.liquidity_cursors = scanner.cursors
-            logger.info("Liquidity scan completed: %s", summary)
-            await asyncio.sleep(settings.scan_interval_seconds)
-    finally:
-        runtime.liquidity_scanner_state = "STOPPED"
-        market_data.close()
-        if bot is not None:
-            await bot.shutdown()
-
-
 async def main() -> None:
     settings = Settings()
     settings.assert_demo_only()
@@ -398,11 +298,6 @@ async def main() -> None:
         leverage=settings.demo_leverage,
     ))
     runtime.storage = store
-    # Load the independent liquidity demo before Telegram starts polling.
-    liquidity_store = LiquidityStore(settings.database_path)
-    (runtime.liquidity_account, runtime.liquidity_config,
-     runtime.liquidity_enabled, runtime.liquidity_cursors) = liquidity_store.load()
-    runtime.liquidity_store = liquidity_store
     runtime.pending_limits = store.load_pending_setups()
     # Keep the user's manually selected symbols and the existing demo ledger.
     runtime.manual_symbols = store.load_manual_symbols()
@@ -416,7 +311,6 @@ async def main() -> None:
         server.serve(),
         run_telegram(settings.telegram_bot_token, settings.telegram_chat_id),
         run_crypto_scanner(settings),
-        run_liquidity_scanner(settings),
     )
 
 
