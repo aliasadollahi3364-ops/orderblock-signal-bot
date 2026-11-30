@@ -282,7 +282,7 @@ STRATEGY_BOOL_SETTINGS = {
     "use_touch_freshness": "تازگی لمس اولیه OB",
     "use_choch_strength": "قدرت کندل تغییر ساختار",
     "use_confirm_strength": "قدرت کندل تأیید",
-    "enable_trendline_signals": "مسیر مستقل خط روند",
+    "enable_trendline_signals": "ورود خط روند نزدیک اردربلاک",
     "use_sma200_trendline_filter": "فیلتر SMA200 خط روند",
     "use_sma200_filter": "فیلتر SMA200 اردربلاک",
     "enable_rsi_divergence": "نمایش واگرایی RSI (غیرفیلتر ورود)",
@@ -300,6 +300,8 @@ STRATEGY_NUMBER_SETTINGS = {
     "retest_atr": ("تلورانس پولبک به OB برحسب ATR", 0.0, 2.0),
     "trendline_touch_tolerance_atr": ("تلورانس پیوت سوم خط روند برحسب ATR", 0.05, 1.5),
     "trendline_retest_atr": ("تلورانس پولبک خط روند برحسب ATR", 0.0, 2.0),
+    "trendline_ob_distance_atr": ("حداکثر فاصله خط روند تا OB برحسب ATR", 0.1, 3.0),
+    "trendline_ob_touch_tolerance_atr": ("تلورانس تماس پولبک با OB برحسب ATR", 0.0, 2.0),
 }
 
 def _strategy_settings_text() -> str:
@@ -315,7 +317,9 @@ def _strategy_settings_text() -> str:
         f"مهلت پولبک خط روند: {cfg.trendline_pullback_max_wait}",
         f"حداقل امتیاز اعتبار OB: {cfg.min_ob_score}/100",
         "مسیر OB: تغییر ساختار + پولبک به خود محدوده OB + کندل تأیید (اجباری)",
-        "مسیر خط روند: ۳ پیوت معتبر + شکست + پولبک + کندل تأیید؛ مستقل از OB",
+        "مسیر خط روند: ۳ پیوت معتبر + خط نزدیک OB امتیازدار + شکست + پولبک به خط و OB + کندل تأیید",
+        f"حداکثر فاصله خط روند تا OB: {cfg.trendline_ob_distance_atr:g} ATR",
+        f"تلورانس تماس پولبک با OB: {cfg.trendline_ob_touch_tolerance_atr:g} ATR",
         "شکار نقدینگی: عبور سایه از مرز OB و بسته‌شدن دوباره داخل محدوده؛ سپس تأیید کندل",
         f"قدرت CHoCH: {cfg.min_choch_body_atr:g} ATR",
         f"قدرت کندل تأیید: {cfg.min_confirm_body_atr:g} ATR",
