@@ -7,8 +7,8 @@ Source of truth: user-supplied Pine Script v6, titled WEEX 4H Order Blocks + 15m
 - 4H pivots 3/3; opposite candle search 12; max stored OB 200.
 - Entries are evaluated only on confirmed 15m candles. 15m pivots 3/3; ATR 7.
 - ORDER_BLOCK path uses OB touch/freshness, CHoCH and retest/confirmation filters.
-- TRENDLINE path uses the latest two confirmed 15m pivot highs/lows, descending resistance or ascending support, close breakout, optional pullback/confirmation, and nearest active 4H OB touched by the signal candle. Used OBs remain eligible for this direction check, as in Pine.
-- Both methods use the 4H SMA200 gates enabled in the source. ORDER_BLOCK uses useSMA200Filter; TRENDLINE uses useSMA200TrendlineFilter.
+- TRENDLINE path requires three confirmed 15m pivots, a close breakout, and a post-break pullback/confirmation candle. The broken trendline must be within 1.0 ATR of an active, unused, same-direction 4H OB scoring at least 70/100. The pullback/confirmation candle must retest both the broken line and that same OB (within 0.35 ATR). The selected OB is attached to and consumed by the resulting signal. No OB or no retest means no trendline entry.
+- Both methods use the 4H SMA200 gates enabled in the source. Trendline OB proximity defaults to 1.0 ATR and OB retest tolerance to 0.35 ATR. ORDER_BLOCK uses useSMA200Filter; TRENDLINE uses useSMA200TrendlineFilter.
 - Defaults retained: trend filter ON, SL buffer 2.0 ATR, riskReward 2.5, riskPercent 1.0, OB-boundary stop ON, trailing OFF, trailing ATR multiplier 1.5.
 - Trendline stop is the latest opposite 15m pivot +/- ATR * 2.0. OB stop uses the OB boundary and opposite pivot with the same buffer.
 - Pine has one 2.5R target. The separate demo ledger remains unchanged by prior agreement: fixed $100 starting balance, $5 margin, 5x leverage, partial demo targets 1R/2R/3R and BE/trailing ledger behavior. These are demo-account bookkeeping rules, not Pine signal parameters.
