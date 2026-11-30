@@ -227,7 +227,7 @@ def test_scanner_cancels_unfilled_second_limit_after_shared_tp1(monkeypatch):
         ("LIMIT_FILLED", 1), ("LIMIT_CANCELLED", 2)
     ]
     assert "هدف سود" in pending_events[1]["reason"]
-    assert trade_events == []  # Partial TP1 does not send a final-close report.
+    assert [event["type"] for event in trade_events] == ["TP1"]  # Notify TP1; final-close summary waits for closure.
     assert runtime.closed_trade_events[-1]["type"] == "TP1"
     assert runtime.closed_trade_events[-1]["time"].endswith("+00:00")
     assert account.positions["BTC/USDT"].tp1_done is True
@@ -444,7 +444,7 @@ def test_exit_on_later_candle_without_pending_events_is_timestamped_and_notified
     summary = scanner.scan_once()
 
     assert summary.errors == 0
-    assert trade_events == []  # A partial target is not a closed position.
+    assert [event["type"] for event in trade_events] == ["TP1"]  # Notify the partial target without a close summary.
     assert runtime.closed_trade_events[-1]["type"] == "TP1"
     assert runtime.closed_trade_events[-1]["time"] == "1970-01-01T00:30:00+00:00"
     assert [event["type"] for event in pending_events] == ["LIMIT_CANCELLED"]
@@ -508,7 +508,7 @@ def test_tp1_and_deeper_limit_cancellation_are_persisted_in_one_restart_snapshot
     assert restored_setup.limits[1].cancel_reason is not None
     assert restored_setup.last_processed_bar == 12 * MS_15M
     assert [event["type"] for event in restored_events] == ["TP1"]
-    assert trade_events == []  # TP1 remains partial; final report waits for closure.
+    assert [event["type"] for event in trade_events] == ["TP1"]  # TP1 notification is separate from the final report.
     assert [event["type"] for event in pending_events] == ["LIMIT_CANCELLED"]
 
 
