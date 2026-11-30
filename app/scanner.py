@@ -288,11 +288,13 @@ class AutomaticScanner:
                         for event in trade_events:
                             record = {
                                 "symbol": symbol, "side": position.side.value,
-                                "time": event_time, **event,
+                                "time": event_time, "entry": position.entry, **event,
                                 "realized_pnl": position.realized_pnl,
                             }
                             runtime.closed_trade_events.append(record)
                             trade_records.append(record)
+                            if event.get("type") in {"TP1", "TP2", "TP3"} and self.on_trade_event:
+                                self.on_trade_event(record)
                         close_record = None
                         if position.closed and trade_events:
                             close_record = _closed_trade_record(position, event_time, trade_events)
@@ -407,11 +409,14 @@ class AutomaticScanner:
                         "symbol": position.symbol,
                         "side": position.side.value,
                         "time": event_time,
+                        "entry": position.entry,
                         **event,
                         "realized_pnl": position.realized_pnl,
                     }
                     runtime.closed_trade_events.append(record)
                     trade_records.append(record)
+                    if event.get("type") in {"TP1", "TP2", "TP3"} and self.on_trade_event:
+                        self.on_trade_event(record)
                 close_time = bar.timestamp + MS_15M
                 close_record = None
                 if position.closed and events:
