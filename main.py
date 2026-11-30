@@ -246,6 +246,30 @@ async def run_crypto_scanner(settings: Settings) -> None:
             })
 
     def on_trade_event(event: dict) -> None:
+        event_type = event.get("type", "")
+        if event_type in {"TP1", "TP2", "TP3"}:
+            target_label = {
+                "TP1": "حد سود اول (TP1)",
+                "TP2": "حد سود دوم (TP2)",
+                "TP3": "حد سود سوم (TP3)",
+            }[event_type]
+            pnl = float(event.get("realized_pnl", 0.0))
+            notify(
+                f"🎯 {target_label} فعال شد | {event.get('symbol', '')}\\n"
+                f"جهت: {event.get('side', '')}\\n"
+                f"قیمت برخورد: {float(event.get('price', 0)):.8g}\\n"
+                f"ورود: {float(event.get('entry', 0)):.8g}\\n"
+                f"سود/زیان تحقق‌یافته تا این مرحله: {pnl:+.4f} USDT\\n"
+                + (
+                    "۳۳٪ حجم بسته شد؛ حد ضرر به نقطه ورود منتقل شد."
+                    if event_type == "TP1" else
+                    "۳۳٪ دیگر حجم بسته شد؛ حد ضرر به TP1 منتقل شد."
+                    if event_type == "TP2" else
+                    "باقی‌مانده پوزیشن بسته شد."
+                )
+                + "\\nمعاملات واقعی: خاموش"
+            )
+            return
         pnl = float(event.get("realized_pnl", 0.0))
         outcome = "سودده 🟢" if pnl > 1e-9 else "ضررده 🔴" if pnl < -1e-9 else "سربه‌سر ⚪"
         closed = [e for e in runtime.closed_trade_events if e.get("type") == "POSITION_CLOSED"]
