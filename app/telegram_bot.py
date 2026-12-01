@@ -210,7 +210,7 @@ async def trade_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             f"ورود: {format_price(p.entry)}\nحدضرر اولیه: {format_price(p.initial_stop)}\n"
             f"TP1: {format_price(p.tp1)}\nTP2: {format_price(p.tp2)}\nTP3: {format_price(p.tp3)}\n"
             + ((rate_source_line() + "\n") if rate_source_line() else "")
-            f"سود/زیان تحقق‌یافته: {p.realized_pnl:+.4f} USDT\n"
+            + f"سود/زیان تحقق‌یافته: {p.realized_pnl:+.4f} USDT\n"
             f"زمان ورود: {p.opened_at or 'نامشخص'}"
         )
     await _reply_temporary(update, context, "\n".join(lines))
