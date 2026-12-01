@@ -290,12 +290,12 @@ class GoldSignalEngine:
         signal = analyze_gold(
             self.store.samples(), market.usd_toman, market.ounce_usd
         )
-        if signal is not None:
-            if self.store.signal_sent(signal.candle_time):
-                signal = None
-            else:
-                self.store.mark_signal(signal.candle_time, signal.side)
+        if signal is not None and self.store.signal_sent(signal.candle_time):
+            signal = None
         return market, signal
+
+    def mark_sent(self, signal: GoldSignal) -> None:
+        self.store.mark_signal(signal.candle_time, signal.side)
 
 
 def format_toman(value: float) -> str:
