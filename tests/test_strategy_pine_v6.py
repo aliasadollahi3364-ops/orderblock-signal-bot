@@ -114,7 +114,7 @@ def test_trendline_entry_uses_two_pivots_and_only_the_immediate_next_candle():
 def test_trendline_setup_expires_if_the_immediate_next_candle_does_not_confirm():
     cfg = StrategyConfig(
         pivot15=3, atr_len=1, use_sma200_trendline_filter=False,
-        use_sma200_filter=False, sl_buffer_atr=0.1,
+        use_sma200_filter=False, use_trend_filter=False, sl_buffer_atr=0.1,
         enable_trendline_signals=True, trendline_ob_distance_atr=0.75,
     )
     engine = OrderBlockStrategy("BTC/USDT", cfg)
