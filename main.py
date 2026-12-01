@@ -330,12 +330,15 @@ async def run_gold_signal_scanner(settings: Settings) -> None:
         await asyncio.Event().wait()
         return
     bot = Bot(token=settings.telegram_bot_token)
-    try:
-        await bot.initialize()
-    except Exception:
-        logger.exception("Gold signal Telegram client could not initialize.")
-        await asyncio.Event().wait()
-        return
+    init_delay = 5
+    while True:
+        try:
+            await bot.initialize()
+            break
+        except Exception:
+            logger.exception("Gold signal Telegram client initialization failed; retrying in %s seconds.", init_delay)
+            await asyncio.sleep(init_delay)
+            init_delay = min(init_delay * 2, 60)
     engine = GoldSignalEngine(settings.database_path)
     logger.info("18K gold signal engine started; NerkhAra polling every %s seconds.", POLL_SECONDS)
     try:
