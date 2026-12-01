@@ -121,7 +121,9 @@ async def run_crypto_scanner(settings: Settings) -> None:
                 "TRENDLINE": "خط روند", "RSI_BOLLINGER": "RSI + بولینگر",
             }.get(signal.method, signal.method)
             caption = (
-                f"جهت: {signal.side} | روش: {method_caption}\\n"                f"واگرایی RSI: {rsi_label}"
+                f"📣 سیگنال استراتژی | {signal.symbol}\n"
+                f"جهت: {signal.side} | روش: {method_caption}\n"
+                f"واگرایی RSI: {rsi_label}"
                 + (f" | RSI: {signal.rsi_value:.1f}" if signal.rsi_value is not None else "")
                 + "\n"
                 f"ورود: {entry:g}\nحد ضرر: {stop:g}\n"
