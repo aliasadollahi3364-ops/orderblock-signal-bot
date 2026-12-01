@@ -47,3 +47,19 @@ def test_format_price_falls_back_to_usdt_only_when_rate_unavailable(monkeypatch)
     service = FreeMarketUsdRate()
     monkeypatch.setattr(service, "get_rate", lambda: None)
     assert service.format_price(2) == "2 USDT"
+
+
+def test_api_failure_is_backed_off_for_five_minutes(monkeypatch):
+    import app.fx_rate as fx_rate
+
+    service = FreeMarketUsdRate()
+    calls = []
+
+    def fail_request(*args, **kwargs):
+        calls.append(1)
+        raise TimeoutError("offline")
+
+    monkeypatch.setattr(fx_rate.requests, "get", fail_request)
+    assert service.get_rate() is None
+    assert service.get_rate() is None
+    assert len(calls) == 1
