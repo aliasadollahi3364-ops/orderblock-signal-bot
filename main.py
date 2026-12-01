@@ -13,6 +13,7 @@ from app.charting import make_signal_chart
 from app.config import Settings
 from app.demo import DemoAccount
 from app.fx_rate import format_price, rate_source_line
+from app.gold_signals import GoldSignalEngine, POLL_SECONDS, format_gold_signal
 from app.market_data import WeexMarketData
 from app.scanner import AutomaticScanner, open_demo_from_signal
 from app.runtime import runtime
@@ -322,6 +323,45 @@ async def run_crypto_scanner(settings: Settings) -> None:
             await bot.shutdown()
 
 
+async def run_gold_signal_scanner(settings: Settings) -> None:
+    """Poll NerkhAra, build local 1h/4h gold candles, and send alerts only."""
+    if not settings.telegram_bot_token or not settings.telegram_chat_id:
+        logger.warning("Gold signal alerts disabled: Telegram credentials are not configured.")
+        await asyncio.Event().wait()
+        return
+    bot = Bot(token=settings.telegram_bot_token)
+    try:
+        await bot.initialize()
+    except Exception:
+        logger.exception("Gold signal Telegram client could not initialize.")
+        await asyncio.Event().wait()
+        return
+    engine = GoldSignalEngine(settings.database_path)
+    logger.info("18K gold signal engine started; NerkhAra polling every %s seconds.", POLL_SECONDS)
+    try:
+        while True:
+            try:
+                market, signal = await asyncio.to_thread(engine.poll)
+                logger.info(
+                    "NerkhAra 18K gold: %.0f toman/g; sampled at %s",
+                    market.price_toman, market.updated_at.isoformat(),
+                )
+                if signal is not None:
+                    await bot.send_message(
+                        chat_id=settings.telegram_chat_id,
+                        text=format_gold_signal(signal, market),
+                        disable_web_page_preview=True,
+                    )
+                    logger.info("18K gold %s signal sent for candle %s.", signal.side, signal.candle_time)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("18K gold signal scan failed; will retry next cycle.")
+            await asyncio.sleep(POLL_SECONDS)
+    finally:
+        await bot.shutdown()
+
+
 async def main() -> None:
     settings = Settings()
     settings.assert_demo_only()
@@ -345,6 +385,7 @@ async def main() -> None:
         server.serve(),
         run_telegram(settings.telegram_bot_token, settings.telegram_chat_id),
         run_crypto_scanner(settings),
+        run_gold_signal_scanner(settings),
     )
 
 
