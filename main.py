@@ -12,6 +12,7 @@ from app.api import app
 from app.charting import make_signal_chart
 from app.config import Settings
 from app.demo import DemoAccount
+from app.fx_rate import format_price, rate_source_line
 from app.market_data import WeexMarketData
 from app.scanner import AutomaticScanner, open_demo_from_signal
 from app.runtime import runtime
@@ -126,8 +127,9 @@ async def run_crypto_scanner(settings: Settings) -> None:
                 f"واگرایی RSI: {rsi_label}"
                 + (f" | RSI: {signal.rsi_value:.1f}" if signal.rsi_value is not None else "")
                 + "\n"
-                f"ورود: {entry:g}\nحد ضرر: {stop:g}\n"
-                f"TP1: {tp1:g} | TP2: {tp2:g} | TP3: {tp3:g}\n"
+                f"ورود: {format_price(entry)}\nحد ضرر: {format_price(stop)}\n"
+                f"TP1: {format_price(tp1)}\nTP2: {format_price(tp2)}\nTP3: {format_price(tp3)}\n"
+                + (rate_source_line() + "\n" if rate_source_line() else "")
                 + (f"امتیاز اعتبار OB: {signal.ob_score:g}/100\n" if signal.ob_score is not None else "")
                 + f"زمان سیگنال: {entry_time}\n"
                 + ("ثبت در حساب دمو انجام شد." if position is not None else
@@ -171,9 +173,10 @@ async def run_crypto_scanner(settings: Settings) -> None:
             f"واگرایی RSI: {rsi_label}"
             + (f" | RSI: {warning.rsi_value:.1f}" if warning.rsi_value is not None else "")
             + "\n"
-            f"ورود پیشنهادی: {entry:.8g}\n"
-            f"حد ضرر ساختاری: {stop:.8g}\n"
-            f"TP1: {tp1:.8g} | TP2: {tp2:.8g} | TP3: {tp3:.8g}\n"
+            f"ورود پیشنهادی: {format_price(entry)}\n"
+            f"حد ضرر ساختاری: {format_price(stop)}\n"
+            f"TP1: {format_price(tp1)}\nTP2: {format_price(tp2)}\nTP3: {format_price(tp3)}\n"
+            + (rate_source_line() + "\n" if rate_source_line() else "")
             f"زمان تأیید: {confirmed_at}\n"
             "وضعیت: هشدار تأیید شد؛ هیچ سفارش لیمیت یا سفارش دیگری از این هشدار ثبت نمی‌شود.\n"
             "این هشدار به‌تنهایی معامله دمو باز نمی‌کند. حساب دمو | معاملات واقعی: خاموش"
@@ -199,9 +202,10 @@ async def run_crypto_scanner(settings: Settings) -> None:
         notify(
             f"📣 سیگنال استراتژی {signal.side} | {signal.symbol}\n"
             f"روش: {method_label}\n"
-            f"ورود: {entry:.8g}\n"
-            f"حد ضرر: {stop:.8g}\n"
-            f"TP1: {tp1:.8g} | TP2: {tp2:.8g} | TP3: {tp3:.8g}\n"
+            f"ورود: {format_price(entry)}\n"
+            f"حد ضرر: {format_price(stop)}\n"
+            f"TP1: {format_price(tp1)}\nTP2: {format_price(tp2)}\nTP3: {format_price(tp3)}\n"
+            + (rate_source_line() + "\n" if rate_source_line() else "")
             + (f"امتیاز اعتبار OB: {signal.ob_score:g}/100\n" if signal.ob_score is not None else "")
             + f"زمان: {datetime.fromtimestamp((signal.timestamp + 15 * 60 * 1000) / 1000, timezone.utc).isoformat()}\n"
             + f"واگرایی RSI: {signal.rsi_divergence} | RSI: {signal.rsi_value}\n"
@@ -261,8 +265,9 @@ async def run_crypto_scanner(settings: Settings) -> None:
             notify(
                 f"🎯 {target_label} فعال شد | {event.get('symbol', '')}\\n"
                 f"جهت: {event.get('side', '')}\\n"
-                f"قیمت برخورد: {float(event.get('price', 0)):.8g}\\n"
-                f"ورود: {float(event.get('entry', 0)):.8g}\\n"
+                f"قیمت برخورد: {format_price(float(event.get('price', 0)))}\\n"
+                f"ورود: {format_price(float(event.get('entry', 0)))}\\n"
+                + (rate_source_line() + "\\\\n" if rate_source_line() else "")
                 f"سود/زیان تحقق‌یافته تا این مرحله: {pnl:+.4f} USDT\\n"
                 + (
                     "۳۳٪ حجم بسته شد؛ حد ضرر به نقطه ورود منتقل شد."
@@ -287,7 +292,8 @@ async def run_crypto_scanner(settings: Settings) -> None:
         notify(
             f"📊 پوزیشن بسته شد | استراتژی اصلی\n"
             f"نماد: {event.get('symbol', '')} | جهت: {event.get('side', '')}\n"
-            f"نتیجه: {outcome}\nورود: {event.get('entry', 0):.8g} | خروج: {event.get('price', 0):.8g}\n"
+            f"نتیجه: {outcome}\nورود: {format_price(float(event.get('entry', 0)))}\nخروج: {format_price(float(event.get('price', 0)))}\n"
+            + (rate_source_line() + "\n" if rate_source_line() else "")
             f"نوع خروج: {event.get('exit_type', 'CLOSED')}\n"
             f"سود/زیان این معامله: {pnl:+.4f} USDT\n"
             f"موجودی فعلی: {float(runtime.account.balance or 0):.2f} USDT\n"
