@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from app.gold_signals import _candles, _ema, _rsi, analyze_gold
+from app.gold_signals import GoldSignal, GoldSignalStore, _candles, _ema, _rsi, analyze_gold
 
 
 def test_ema_uses_sma_seed_and_smooths():
@@ -37,3 +37,41 @@ def test_gold_engine_waits_for_local_history_warmup():
     samples = [(start + timedelta(minutes=10 * i), 20_000_000 + i * 1000)
                for i in range(180)]
     assert analyze_gold(samples) is None
+
+
+
+def test_staged_gold_entries_and_progress_events_are_persisted(tmp_path):
+    store = GoldSignalStore(str(tmp_path / "gold.sqlite"))
+    signal = GoldSignal(
+        side="BUY", candle_time="2026-01-01T00:00:00+00:00",
+        entry=100.0, entry2=95.0, entry3=90.0, stop=85.0,
+        tp1=110.0, tp2=115.0, tp3=120.0, rsi=55.0,
+        trend_4h="صعودی", usd_toman=None, ounce_usd=None,
+    )
+    store.mark_signal(signal)
+    events = store.pending_events(100.0)
+    assert [event[1] for event in events] == ["ENTRY1"]
+    store.mark_event(signal.candle_time, "ENTRY1")
+    events = store.pending_events(94.0)
+    assert [event[1] for event in events] == ["ENTRY2"]
+    store.mark_event(signal.candle_time, "ENTRY2")
+    events = store.pending_events(111.0)
+    assert [event[1] for event in events] == ["TP1"]
+    store.mark_event(signal.candle_time, "TP1")
+    assert store.pending_events(111.0) == []
+
+
+def test_staged_gold_stop_closes_progress_tracking(tmp_path):
+    store = GoldSignalStore(str(tmp_path / "gold.sqlite"))
+    signal = GoldSignal(
+        side="BUY", candle_time="2026-01-01T00:00:00+00:00",
+        entry=100.0, entry2=95.0, entry3=90.0, stop=85.0,
+        tp1=110.0, tp2=115.0, tp3=120.0, rsi=55.0,
+        trend_4h="صعودی", usd_toman=None, ounce_usd=None,
+    )
+    store.mark_signal(signal)
+    store.mark_event(signal.candle_time, "ENTRY1")
+    events = store.pending_events(84.0)
+    assert events[-1][1] == "STOP"
+    store.mark_event(signal.candle_time, "STOP")
+    assert store.pending_events(80.0) == []
