@@ -32,6 +32,10 @@ class StrategyConfig:
     retest_atr:float=.15; use_confirm_strength:bool=True; min_confirm_body_atr:float=.20
     enable_trendline_signals:bool=True; use_sma200_trendline_filter:bool=True
     trendline_ob_distance_atr:float=.75
+    # Legacy persisted settings retained for backward compatibility; not used by the two-pivot entry path.
+    trendline_touch_tolerance_atr:float=.35; trendline_retest_atr:float=.15
+    trendline_pullback_max_wait:int=12; trendline_ob_touch_tolerance_atr:float=.35
+    require_trendline_pullback:bool=True
     risk_percent:float=1.; risk_reward:float=2.5; sl_buffer_atr:float=2.
     use_ob_boundary_sl:bool=True; use_trailing_stop:bool=False; trailing_atr_mult:float=1.5
     sma_length:int=200; use_sma200_filter:bool=True; min_tick:float=1e-8
@@ -39,7 +43,7 @@ class StrategyConfig:
     divergence_pivot_length:int=5; rsi_divergence_lookback:int=20
     def __post_init__(self):
         for key in ("pivot4","body_len","ob_search","max_stored_ob","ob_atr_len","ob_volume_length",
-                    "pivot15","max_wait","atr_len","max_bars_since_touch",
+                    "pivot15","max_wait","atr_len","max_bars_since_touch","trendline_pullback_max_wait",
                     "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback"):
             if getattr(self,key)<1: raise ValueError(f"{key} must be positive")
         if self.min_tick<=0: raise ValueError("min_tick must be positive")
