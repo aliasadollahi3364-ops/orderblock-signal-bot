@@ -91,7 +91,7 @@ class FreeMarketUsdRate:
         if rate is None:
             return ""
         updated = rate.updated_at.strftime("%Y-%m-%d %H:%M UTC")
-        return f"منبع نرخ دلار آزاد: نرخ‌آرا | آخرین به‌روزرسانی: {updated}"
+        return f"منبع نرخ دلار آزاد: نرخ‌آرا https://nerkhara.com/en/dollar/ | آخرین به‌روزرسانی: {updated}"
 
 
 usd_rate = FreeMarketUsdRate()
