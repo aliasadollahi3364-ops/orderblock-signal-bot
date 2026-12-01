@@ -195,6 +195,7 @@ def _candles(samples: list[tuple[datetime, float]], hours: int) -> list[dict]:
             "high": max(p for _, p in points),
             "low": min(p for _, p in points),
             "close": points[-1][1],
+            "samples": len(points),
         })
     return candles
 
@@ -210,9 +211,9 @@ def analyze_gold(samples: list[tuple[datetime, float]],
 
     # Ignore the currently forming candle; only closed candles may signal.
     now = datetime.now(timezone.utc)
-    one_hour = [c for c in one_hour if
+    one_hour = [c for c in one_hour if c["samples"] >= 3 and
                 (datetime.fromisoformat(c["time"]).timestamp() + 3600) <= now.timestamp()]
-    four_hour = [c for c in four_hour if
+    four_hour = [c for c in four_hour if c["samples"] >= 8 and
                  (datetime.fromisoformat(c["time"]).timestamp() + 14400) <= now.timestamp()]
     if len(one_hour) < 60 or len(four_hour) < 52:
         return None
