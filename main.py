@@ -352,6 +352,7 @@ async def run_gold_signal_scanner(settings: Settings) -> None:
                         text=format_gold_signal(signal, market),
                         disable_web_page_preview=True,
                     )
+                    engine.mark_sent(signal)
                     logger.info("18K gold %s signal sent for candle %s.", signal.side, signal.candle_time)
             except asyncio.CancelledError:
                 raise
