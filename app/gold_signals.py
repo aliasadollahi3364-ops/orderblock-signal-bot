@@ -33,6 +33,8 @@ class GoldSignal:
     side: str
     candle_time: str
     entry: float
+    entry2: float
+    entry3: float
     stop: float
     tp1: float
     tp2: float
@@ -116,6 +118,17 @@ class GoldSignalStore:
                     side TEXT NOT NULL
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS gold_signal_progress (
+                    candle_time TEXT PRIMARY KEY, side TEXT NOT NULL,
+                    entry1 REAL NOT NULL, entry2 REAL NOT NULL, entry3 REAL NOT NULL,
+                    stop REAL NOT NULL, tp1 REAL NOT NULL, tp2 REAL NOT NULL, tp3 REAL NOT NULL,
+                    entry1_hit INTEGER NOT NULL DEFAULT 0, entry2_hit INTEGER NOT NULL DEFAULT 0,
+                    entry3_hit INTEGER NOT NULL DEFAULT 0, tp1_hit INTEGER NOT NULL DEFAULT 0,
+                    tp2_hit INTEGER NOT NULL DEFAULT 0, tp3_hit INTEGER NOT NULL DEFAULT 0,
+                    stop_hit INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0
+                )
+            """)
 
     def _connect(self):
         return sqlite3.connect(self.database_path, timeout=30)
@@ -144,12 +157,55 @@ class GoldSignalStore:
                 "SELECT 1 FROM gold_signal_candles WHERE candle_time=?", (candle_time,)
             ).fetchone() is not None
 
-    def mark_signal(self, candle_time: str, side: str) -> None:
+    def mark_signal(self, signal: GoldSignal) -> None:
         with self._connect() as db:
             db.execute(
                 "INSERT OR IGNORE INTO gold_signal_candles(candle_time, side) VALUES (?, ?)",
-                (candle_time, side),
+                (signal.candle_time, signal.side),
             )
+            db.execute("""
+                INSERT OR IGNORE INTO gold_signal_progress(
+                    candle_time, side, entry1, entry2, entry3, stop, tp1, tp2, tp3
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (signal.candle_time, signal.side, signal.entry, signal.entry2,
+                  signal.entry3, signal.stop, signal.tp1, signal.tp2, signal.tp3))
+
+    def pending_events(self, price: float) -> list[tuple[str, str, str]]:
+        events = []
+        with self._connect() as db:
+            rows = db.execute("""
+                SELECT candle_time, side, entry1, entry2, entry3, stop, tp1, tp2, tp3,
+                       entry1_hit, entry2_hit, entry3_hit, tp1_hit, tp2_hit, tp3_hit,
+                       stop_hit, closed
+                FROM gold_signal_progress WHERE closed=0 ORDER BY candle_time
+            """).fetchall()
+        for row in rows:
+            stamp, side, e1, e2, e3, stop, tp1, tp2, tp3, h1, h2, h3, t1, t2, t3, sh, _ = row
+            buy = side == "BUY"
+            entries = [(e1, h1, "ENTRY1", 40), (e2, h2, "ENTRY2", 30), (e3, h3, "ENTRY3", 30)]
+            for level, hit, key, weight in entries:
+                touched = price <= level if buy else price >= level
+                if not hit and touched:
+                    events.append((stamp, key, f"🟡 پله {key[-1]} ورود فعال شد ({weight}٪ سرمایه)\nقیمت فعلی: {format_toman(price)}\nقیمت پله: {format_toman(level)}"))
+            any_entry = bool(h1 or h2 or h3 or any((price <= level if buy else price >= level) for level, _, _, _ in entries))
+            if any_entry:
+                stop_touched = price <= stop if buy else price >= stop
+                if not sh and stop_touched:
+                    events.append((stamp, "STOP", f"🛑 حد ضرر سیگنال طلای ۱۸ عیار فعال شد.\nقیمت فعلی: {format_toman(price)}\nحد ضرر: {format_toman(stop)}"))
+                    continue
+                for level, hit, key in [(tp1, t1, "TP1"), (tp2, t2, "TP2"), (tp3, t3, "TP3")]:
+                    touched = price >= level if buy else price <= level
+                    if not hit and touched:
+                        events.append((stamp, key, f"🎯 هدف {key[-1]} طلای ۱۸ عیار لمس شد.\nقیمت فعلی: {format_toman(price)}\nهدف: {format_toman(level)}"))
+        return events
+
+    def mark_event(self, candle_time: str, event: str) -> None:
+        column = {"ENTRY1": "entry1_hit", "ENTRY2": "entry2_hit", "ENTRY3": "entry3_hit",
+                  "TP1": "tp1_hit", "TP2": "tp2_hit", "TP3": "tp3_hit", "STOP": "stop_hit"}[event]
+        with self._connect() as db:
+            db.execute(f"UPDATE gold_signal_progress SET {column}=1 WHERE candle_time=?", (candle_time,))
+            if event in ("TP3", "STOP"):
+                db.execute("UPDATE gold_signal_progress SET closed=1 WHERE candle_time=?", (candle_time,))
 
 
 def _ema(values: list[float], period: int) -> list[float]:
@@ -264,14 +320,20 @@ def analyze_gold(samples: list[tuple[datetime, float]],
     distance = atr * 1.5
     sign = 1 if side == "BUY" else -1
     stop = entry - sign * distance
+    entry2 = entry - sign * distance * 0.35
+    entry3 = entry - sign * distance * 0.70
+    weighted_entry = entry * 0.40 + entry2 * 0.30 + entry3 * 0.30
+    risk_from_average = abs(weighted_entry - stop)
     return GoldSignal(
         side=side,
         candle_time=one_hour[-1]["time"],
         entry=entry,
+        entry2=entry2,
+        entry3=entry3,
         stop=stop,
-        tp1=entry + sign * distance * 1.5,
-        tp2=entry + sign * distance * 2.0,
-        tp3=entry + sign * distance * 3.0,
+        tp1=weighted_entry + sign * risk_from_average * 1.5,
+        tp2=weighted_entry + sign * risk_from_average * 2.0,
+        tp3=weighted_entry + sign * risk_from_average * 3.0,
         rsi=rsi,
         trend_4h="صعودی" if trend_up else "نزولی",
         usd_toman=usd_toman,
@@ -295,7 +357,13 @@ class GoldSignalEngine:
         return market, signal
 
     def mark_sent(self, signal: GoldSignal) -> None:
-        self.store.mark_signal(signal.candle_time, signal.side)
+        self.store.mark_signal(signal)
+
+    def pending_events(self, market: GoldMarket) -> list[tuple[str, str, str]]:
+        return self.store.pending_events(market.price_toman)
+
+    def mark_event(self, candle_time: str, event: str) -> None:
+        self.store.mark_event(candle_time, event)
 
 
 def format_toman(value: float) -> str:
@@ -307,7 +375,10 @@ def format_gold_signal(signal: GoldSignal, market: GoldMarket) -> str:
     lines = [
         f"🟡 سیگنال {side} طلای ۱۸ عیار",
         "استراتژی مستقل طلا | تأیید کندل بسته‌شده",
-        f"قیمت ورود: {format_toman(signal.entry)}",
+        "ورود پله‌ای (تقسیم سرمایه: ۴۰٪ / ۳۰٪ / ۳۰٪):",
+        f"پله ۱: {format_toman(signal.entry)}",
+        f"پله ۲: {format_toman(signal.entry2)}",
+        f"پله ۳: {format_toman(signal.entry3)}",
         f"حد ضرر: {format_toman(signal.stop)}",
         f"هدف ۱: {format_toman(signal.tp1)}",
         f"هدف ۲: {format_toman(signal.tp2)}",
