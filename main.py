@@ -349,6 +349,15 @@ async def run_gold_signal_scanner(settings: Settings) -> None:
                     "NerkhAra 18K gold: %.0f toman/g; sampled at %s",
                     market.price_toman, market.updated_at.isoformat(),
                 )
+                # Send each entry/target/stop event once; progress is persisted in SQLite.
+                for candle_time, event_key, event_text in engine.pending_events(market):
+                    await bot.send_message(
+                        chat_id=settings.telegram_chat_id,
+                        text=event_text,
+                        disable_web_page_preview=True,
+                    )
+                    engine.mark_event(candle_time, event_key)
+                    logger.info("18K gold progress event %s sent for candle %s.", event_key, candle_time)
                 if signal is not None:
                     await bot.send_message(
                         chat_id=settings.telegram_chat_id,
@@ -356,7 +365,7 @@ async def run_gold_signal_scanner(settings: Settings) -> None:
                         disable_web_page_preview=True,
                     )
                     engine.mark_sent(signal)
-                    logger.info("18K gold %s signal sent for candle %s.", signal.side, signal.candle_time)
+                    logger.info("18K gold %s staged signal sent for candle %s.", signal.side, signal.candle_time)
             except asyncio.CancelledError:
                 raise
             except Exception:
