@@ -30,7 +30,7 @@ class FreeMarketUsdRate:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._cached: UsdRate | None = None
-        self._checked_at = 0.0
+        self._checked_at: float | None = None
 
     @staticmethod
     def _parse(payload: dict) -> UsdRate:
@@ -59,7 +59,7 @@ class FreeMarketUsdRate:
     def get_rate(self) -> UsdRate | None:
         now = time.monotonic()
         with self._lock:
-            if now - self._checked_at < CACHE_SECONDS:
+            if self._checked_at is not None and now - self._checked_at < CACHE_SECONDS:
                 return self._cached
             try:
                 response = requests.get(RATE_URL, timeout=REQUEST_TIMEOUT_SECONDS)
