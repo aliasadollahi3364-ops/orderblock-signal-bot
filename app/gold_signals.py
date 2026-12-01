@@ -14,7 +14,7 @@ from pathlib import Path
 import requests
 
 logger = logging.getLogger(__name__)
-BASE_URL = "https://nerkhara.com/api/v1/latest/{}\.json".replace("\\.", ".")
+BASE_URL = "https://nerkhara.com/api/v1/latest/{}.json"
 POLL_SECONDS = 600
 REQUEST_TIMEOUT = 8
 MAX_AGE_SECONDS = 20 * 60
