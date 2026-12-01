@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -127,11 +126,10 @@ class GoldSignalStore:
                 "INSERT OR IGNORE INTO gold_price_samples(observed_at, price_toman) VALUES (?, ?)",
                 (market.updated_at.isoformat(), market.price_toman),
             )
-            db.execute(
-                "DELETE FROM gold_price_samples WHERE observed_at < ?",
-                (datetime.now(timezone.utc).timestamp() - 180 * 86400 and
-                 datetime.fromtimestamp(datetime.now(timezone.utc).timestamp() - 180 * 86400, timezone.utc).isoformat(),),
-            )
+            cutoff = datetime.fromtimestamp(
+                datetime.now(timezone.utc).timestamp() - 180 * 86400, timezone.utc
+            ).isoformat()
+            db.execute("DELETE FROM gold_price_samples WHERE observed_at < ?", (cutoff,))
 
     def samples(self) -> list[tuple[datetime, float]]:
         with self._connect() as db:
