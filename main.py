@@ -177,7 +177,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
             f"حد ضرر ساختاری: {format_price(stop)}\n"
             f"TP1: {format_price(tp1)}\nTP2: {format_price(tp2)}\nTP3: {format_price(tp3)}\n"
             + (rate_source_line() + "\n" if rate_source_line() else "")
-            f"زمان تأیید: {confirmed_at}\n"
+            + f"زمان تأیید: {confirmed_at}\n"
             "وضعیت: هشدار تأیید شد؛ هیچ سفارش لیمیت یا سفارش دیگری از این هشدار ثبت نمی‌شود.\n"
             "این هشدار به‌تنهایی معامله دمو باز نمی‌کند. حساب دمو | معاملات واقعی: خاموش"
         )
@@ -268,7 +268,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
                 f"قیمت برخورد: {format_price(float(event.get('price', 0)))}\\n"
                 f"ورود: {format_price(float(event.get('entry', 0)))}\\n"
                 + (rate_source_line() + "\\\\n" if rate_source_line() else "")
-                f"سود/زیان تحقق‌یافته تا این مرحله: {pnl:+.4f} USDT\\n"
+                + f"سود/زیان تحقق‌یافته تا این مرحله: {pnl:+.4f} USDT\\n"
                 + (
                     "۳۳٪ حجم بسته شد؛ حد ضرر به نقطه ورود منتقل شد."
                     if event_type == "TP1" else
@@ -294,7 +294,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
             f"نماد: {event.get('symbol', '')} | جهت: {event.get('side', '')}\n"
             f"نتیجه: {outcome}\nورود: {format_price(float(event.get('entry', 0)))}\nخروج: {format_price(float(event.get('price', 0)))}\n"
             + (rate_source_line() + "\n" if rate_source_line() else "")
-            f"نوع خروج: {event.get('exit_type', 'CLOSED')}\n"
+            + f"نوع خروج: {event.get('exit_type', 'CLOSED')}\n"
             f"سود/زیان این معامله: {pnl:+.4f} USDT\n"
             f"موجودی فعلی: {float(runtime.account.balance or 0):.2f} USDT\n"
             f"آمار کل: {len(pnls)} بسته | {wins} سود | {losses} ضرر | {breakeven} سربه‌سر\n"
