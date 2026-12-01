@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from typing import Deque, Optional
+from app.rsi_bollinger import RSIBollingerEngine
 
 @dataclass(frozen=True)
 class Candle:
@@ -41,12 +42,28 @@ class StrategyConfig:
     sma_length:int=200; use_sma200_filter:bool=True; min_tick:float=1e-8
     enable_rsi_divergence:bool=True; rsi_length:int=14
     divergence_pivot_length:int=5; rsi_divergence_lookback:int=20
+    enable_rsi_engine:bool=True; rsi_engine_length:int=14
+    rsi_smooth_mode:str="EMA"; rsi_smooth_length:int=5
+    rsi_signal_mode:str="EMA"; rsi_signal_length:int=9; rsi_bb_length:int=20
+    rsi_extreme_high:int=69; rsi_extreme_low:int=23
+    rsi_require_ob:bool=True; rsi_ob_distance_atr:float=.50
+    rsi_require_trend_alignment:bool=True
+    rsi_sl_mode:str="ATR"; rsi_atr_length:int=14
+    rsi_atr_multiplier:float=1.5; rsi_fixed_sl_percent:float=.50
+    rsi_risk_reward:float=5.0
     def __post_init__(self):
         for key in ("pivot4","body_len","ob_search","max_stored_ob","ob_atr_len","ob_volume_length",
                     "pivot15","max_wait","atr_len","max_bars_since_touch","trendline_pullback_max_wait",
-                    "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback"):
+                    "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback",
+                    "rsi_engine_length","rsi_smooth_length","rsi_signal_length","rsi_bb_length","rsi_atr_length"):
             if getattr(self,key)<1: raise ValueError(f"{key} must be positive")
         if self.min_tick<=0: raise ValueError("min_tick must be positive")
+        if self.rsi_smooth_mode not in {"NONE","EMA","SMA","RMA"}: raise ValueError("Invalid RSI smoothing mode")
+        if self.rsi_signal_mode not in {"EMA","SMA","RMA"}: raise ValueError("Invalid RSI signal mode")
+        if self.rsi_sl_mode not in {"SIGNAL_CANDLE","ATR","FIXED_PERCENT"}: raise ValueError("Invalid RSI stop mode")
+        if not 0<=self.rsi_extreme_low<self.rsi_extreme_high<=100: raise ValueError("Invalid RSI extreme levels")
+        if self.rsi_ob_distance_atr<0 or self.rsi_atr_multiplier<=0 or self.rsi_fixed_sl_percent<=0: raise ValueError("Invalid RSI risk settings")
+        if not 0.1<=self.rsi_risk_reward<=10.0: raise ValueError("rsi_risk_reward must be between 0.1 and 10")
 
 @dataclass
 class OrderBlock:
@@ -111,6 +128,7 @@ class OrderBlockStrategy:
         self._previous_rsi_pivot_low=self._previous_rsi_pivot_high=None
         self._previous_divergence_price_low=self._previous_divergence_price_high=None
         self._bullish_divergence_bar=self._bearish_divergence_bar=None
+        self.rsi_engine=RSIBollingerEngine(self.cfg)
 
     @staticmethod
     def _pivot_high(bars,candidate,left,right):
@@ -210,12 +228,14 @@ class OrderBlockStrategy:
         state=("BULLISH" if bull else "OPPOSING_BEARISH" if bear else "NONE") if side=="BUY" else ("BEARISH" if bear else "OPPOSING_BULLISH" if bull else "NONE")
         return state,self._rsi_values[idx] if idx<len(self._rsi_values) else None
 
-    def _signal(self,side,candle,atr,stop,method,idx,ob=None):
+    def _signal(self,side,candle,atr,stop,method,idx,ob=None,risk_reward=None,rsi_value=None):
         state,rsi=self._rsi_context(side,idx)
+        if rsi_value is not None:rsi=rsi_value
         entry=candle.close+(2*self.cfg.min_tick if side=="BUY" else -2*self.cfg.min_tick)
+        rr=self.cfg.risk_reward if risk_reward is None else risk_reward
         return Signal(self.symbol,side,candle.timestamp,entry,stop,atr,
             ob.origin_time if ob else None,ob.top if ob else None,ob.bottom if ob else None,
-            self.trend4h,self.sma200_4h,method,self.cfg.risk_reward,None,state,rsi,ob.score if ob else None)
+            self.trend4h,self.sma200_4h,method,rr,None,state,rsi,ob.score if ob else None)
 
     def on_15m_close(self,candle:Candle)->Optional[Signal]:
         if self._last_15m_timestamp is not None and candle.timestamp<=self._last_15m_timestamp:
@@ -225,7 +245,9 @@ class OrderBlockStrategy:
         self._tr15.append(_tr(candle,prev_close))
         if len(self._tr15)==self.cfg.atr_len:self._atr15_value=sum(self._tr15)/self.cfg.atr_len
         elif len(self._tr15)>self.cfg.atr_len and self._atr15_value is not None:self._atr15_value=(self._atr15_value*(self.cfg.atr_len-1)+self._tr15[-1])/self.cfg.atr_len
-        atr=self._atr15_value;self._update_divergence(bars,idx)
+        atr=self._atr15_value
+        rsi_candidate=self.rsi_engine.on_candle(candle)
+        self._update_divergence(bars,idx)
         c=idx-self.cfg.pivot15
         if c>=0:
             if self._pivot_high(bars,c,self.cfg.pivot15,self.cfg.pivot15):
@@ -339,6 +361,7 @@ class OrderBlockStrategy:
 
         # OB route: score threshold -> initial touch -> CHoCH/BOS -> OB retest -> candle confirmation.
         ob_tol=atr*cfg.retest_atr
+        base_signal=None
         for ob in self.order_blocks:
             if not ob.active or ob.used or ob.score<cfg.min_ob_score:continue
             d,top,bottom=ob.direction,ob.top,ob.bottom
@@ -375,18 +398,53 @@ class OrderBlockStrategy:
                 ref=min(self.last_pl15,bottom,ob.sweep_extreme) if ob.sweep_extreme is not None else (min(self.last_pl15,bottom) if cfg.use_ob_boundary_sl else self.last_pl15)
                 stop=ref-atr*cfg.sl_buffer_atr
                 if stop<candle.close and candle.close-stop>=cfg.min_tick and (not cfg.use_sma200_filter or (sma is not None and candle.close>sma)):
-                    ob.used=True;return self._signal("BUY",candle,atr,stop,"ORDER_BLOCK_SWEEP" if bull_sweep else "ORDER_BLOCK",idx,ob)
+                    ob.used=True
+                    base_signal=self._signal("BUY",candle,atr,stop,"ORDER_BLOCK_SWEEP" if bull_sweep else "ORDER_BLOCK",idx,ob)
+                    break
             if d==-1 and (bear_normal or bear_sweep) and bear_power and self.last_ph15 is not None:
                 ref=max(self.last_ph15,top,ob.sweep_extreme) if ob.sweep_extreme is not None else (max(self.last_ph15,top) if cfg.use_ob_boundary_sl else self.last_ph15)
                 stop=ref+atr*cfg.sl_buffer_atr
                 if stop>candle.close and stop-candle.close>=cfg.min_tick and (not cfg.use_sma200_filter or (sma is not None and candle.close<sma)):
-                    ob.used=True;return self._signal("SELL",candle,atr,stop,"ORDER_BLOCK_SWEEP" if bear_sweep else "ORDER_BLOCK",idx,ob)
+                    ob.used=True
+                    base_signal=self._signal("SELL",candle,atr,stop,"ORDER_BLOCK_SWEEP" if bear_sweep else "ORDER_BLOCK",idx,ob)
+                    break
 
-        # OB entries have priority. If none fired, execute the one-candle trendline confirmation.
-        if trendline_long_signal and trendline_long_zone is not None and trendline_long_stop is not None:
+        # Existing OB route has priority, followed by the independent trendline route.
+        if base_signal is None and trendline_long_signal and trendline_long_zone is not None and trendline_long_stop is not None:
             trendline_long_zone.used=True
-            return self._signal("BUY",candle,atr,trendline_long_stop,"TRENDLINE",idx,trendline_long_zone)
-        if trendline_short_signal and trendline_short_zone is not None and trendline_short_stop is not None:
+            base_signal=self._signal("BUY",candle,atr,trendline_long_stop,"TRENDLINE",idx,trendline_long_zone)
+        if base_signal is None and trendline_short_signal and trendline_short_zone is not None and trendline_short_stop is not None:
             trendline_short_zone.used=True
-            return self._signal("SELL",candle,atr,trendline_short_stop,"TRENDLINE",idx,trendline_short_zone)
-        return None
+            base_signal=self._signal("SELL",candle,atr,trendline_short_stop,"TRENDLINE",idx,trendline_short_zone)
+
+        # Independent RSI + Bollinger route. A qualifying 4H OB is only a gate;
+        # RSI entries do not consume that OB and may trigger again if rules recur.
+        rsi_signal=None
+        if rsi_candidate is not None:
+            direction=1 if rsi_candidate.side=="BUY" else -1
+            matching_ob=None
+            if cfg.rsi_require_ob:
+                candidates=[]
+                allowed_gap=atr*cfg.rsi_ob_distance_atr
+                if allowed_gap is not None:
+                    for zone in self.order_blocks:
+                        if not zone.active or zone.used or zone.direction!=direction or zone.score<cfg.min_ob_score:
+                            continue
+                        if cfg.rsi_require_trend_alignment and self.trend4h!=direction:
+                            continue
+                        gap=max(zone.bottom-candle.close,candle.close-zone.top,0.0)
+                        if gap<=allowed_gap:candidates.append((gap,zone))
+                if candidates:matching_ob=min(candidates,key=lambda item:item[0])[1]
+            if not cfg.rsi_require_ob or matching_ob is not None:
+                stop=rsi_candidate.stop
+                valid_stop=(stop<candle.close if direction==1 else stop>candle.close)
+                if valid_stop and abs(candle.close-stop)>=cfg.min_tick:
+                    rsi_signal=self._signal(
+                        rsi_candidate.side,candle,atr,stop,"RSI_BOLLINGER",idx,matching_ob,
+                        risk_reward=cfg.rsi_risk_reward,rsi_value=rsi_candidate.rsi)
+
+        # One entry per symbol: aligned engines produce one order; opposite signals cancel.
+        if base_signal is not None and rsi_signal is not None:
+            if base_signal.side!=rsi_signal.side:return None
+            return base_signal
+        return base_signal if base_signal is not None else rsi_signal
