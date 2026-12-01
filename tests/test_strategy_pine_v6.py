@@ -19,14 +19,13 @@ def test_trendline_entry_is_rejected_without_a_nearby_order_block():
     cfg = StrategyConfig(
         pivot15=3, atr_len=1, use_sma200_trendline_filter=False,
         use_sma200_filter=False, sl_buffer_atr=0.1,
-        trendline_retest_atr=0.2, enable_trendline_signals=True,
+        enable_trendline_signals=True,
     )
     engine = OrderBlockStrategy("BTC/USDT", cfg)
     engine.candles15.append(bar(1, 104.0, 105.0, 103.0, 105.0))
     engine._last_15m_timestamp = 1
     engine._tr15.append(2.0)
     engine._atr15_value = 2.0
-    engine.third_ph15, engine.third_ph15_bar = 110.0, -2
     engine.prev_ph15, engine.prev_ph15_bar = 108.0, -1
     engine.last_ph15, engine.last_ph15_bar = 106.0, 0
     engine.last_pl15 = 90.0
