@@ -10,7 +10,7 @@ def test_pine_v6_defaults_and_minimum_ob_score():
     assert cfg.min_ob_score == 70
     assert cfg.enable_trendline_signals is True
     assert cfg.use_trend_filter is True
-    assert cfg.require_trendline_pullback is True
+    assert cfg.trendline_ob_distance_atr == 0.75
     assert cfg.use_sma200_filter is True
     assert cfg.use_sma200_trendline_filter is True
 
@@ -77,19 +77,18 @@ def test_order_block_sweep_waits_for_a_later_confirmation_candle():
     assert ob.used is True
 
 
-def test_trendline_entry_requires_same_nearby_ob_and_pullback_confirmation():
+def test_trendline_entry_uses_two_pivots_and_only_the_immediate_next_candle():
     cfg = StrategyConfig(
         pivot15=3, atr_len=1, use_sma200_trendline_filter=False,
         use_sma200_filter=False, sl_buffer_atr=0.1,
-        trendline_retest_atr=0.2, enable_trendline_signals=True,
-        trendline_ob_distance_atr=1.0, trendline_ob_touch_tolerance_atr=0.35,
+        enable_trendline_signals=True, trendline_ob_distance_atr=0.75,
     )
     engine = OrderBlockStrategy("BTC/USDT", cfg)
     engine.candles15.append(bar(1, 104.0, 105.0, 103.0, 105.0))
     engine._last_15m_timestamp = 1
     engine._tr15.append(2.0)
     engine._atr15_value = 2.0
-    engine.third_ph15, engine.third_ph15_bar = 110.0, -2
+    # Only two confirmed descending resistance pivots are supplied.
     engine.prev_ph15, engine.prev_ph15_bar = 108.0, -1
     engine.last_ph15, engine.last_ph15_bar = 106.0, 0
     engine.last_pl15 = 90.0
@@ -101,7 +100,8 @@ def test_trendline_entry_requires_same_nearby_ob_and_pullback_confirmation():
     assert engine._long_pending is True
     assert engine._long_ob is zone
 
-    signal = engine.on_15m_close(bar(3, 104.0, 104.8, 103.9, 104.5))
+    # The next candle confirms above the broken line; it need not retest the line or OB.
+    signal = engine.on_15m_close(bar(3, 104.8, 106.0, 104.8, 105.8))
     assert signal is not None
     assert signal.method == "TRENDLINE"
     assert signal.side == "BUY"
@@ -110,3 +110,27 @@ def test_trendline_entry_requires_same_nearby_ob_and_pullback_confirmation():
     assert signal.ob_score == zone.score
     assert zone.used is True
     assert engine._long_pending is False
+
+
+def test_trendline_setup_expires_if_the_immediate_next_candle_does_not_confirm():
+    cfg = StrategyConfig(
+        pivot15=3, atr_len=1, use_sma200_trendline_filter=False,
+        use_sma200_filter=False, sl_buffer_atr=0.1,
+        enable_trendline_signals=True, trendline_ob_distance_atr=0.75,
+    )
+    engine = OrderBlockStrategy("BTC/USDT", cfg)
+    engine.candles15.append(bar(1, 104.0, 105.0, 103.0, 105.0))
+    engine._last_15m_timestamp = 1
+    engine._tr15.append(2.0)
+    engine._atr15_value = 2.0
+    engine.prev_ph15, engine.prev_ph15_bar = 108.0, -1
+    engine.last_ph15, engine.last_ph15_bar = 106.0, 0
+    engine.last_pl15 = 90.0
+    engine.order_blocks.append(OrderBlock(1, 104.5, 103.5, 100, 85.0))
+
+    assert engine.on_15m_close(bar(2, 105.0, 107.5, 104.5, 107.0)) is None
+    assert engine._long_pending is True
+    assert engine.on_15m_close(bar(3, 106.0, 106.2, 103.8, 104.0)) is None
+    assert engine._long_pending is False
+    # A later bullish candle cannot revive the expired break setup.
+    assert engine.on_15m_close(bar(4, 104.0, 106.0, 103.9, 105.5)) is None
