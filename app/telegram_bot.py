@@ -332,7 +332,7 @@ def _strategy_settings_text() -> str:
         lines.append(f"{label}: {'روشن' if getattr(cfg, key) else 'خاموش'}")
     lines += [
         f"ریسک هر معامله: {cfg.risk_percent:g}٪",
-        f"هدف نهایی: {cfg.risk_reward:g}R (یک هدف، مطابق Pine)",
+        f"هدف نهایی OB: {cfg.risk_reward:g}R | هدف نهایی RSI: {cfg.rsi_risk_reward:g}R",
         f"فاصله حدضرر ATR: {cfg.sl_buffer_atr:g}",
         f"حداکثر کندل از لمس OB: {cfg.max_bars_since_touch}",
         f"حداقل امتیاز اعتبار OB: {cfg.min_ob_score}/100",
