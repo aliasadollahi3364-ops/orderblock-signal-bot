@@ -9,6 +9,7 @@ from telegram.ext import Application, ApplicationBuilder, CommandHandler, Contex
 
 from app.runtime import runtime
 from app.fx_rate import format_price, rate_source_line
+from app.gold_signals import NerkhAraClient, format_toman
 from app.strategy_pine_v6 import StrategyConfig
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,7 @@ MAIN_MENU = ReplyKeyboardMarkup(
         ["/open", "/stats"],
         ["/history", "/panel"],
         ["/symbols", "/add", "/remove"],
+        ["🥇 نرخ لحظه‌ای طلا"],
         ["⚙️ تنظیمات کلی استراتژی"],
         ["/help", "/menu"],
     ],
@@ -80,9 +82,34 @@ async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     text = (update.effective_message.text or "").strip()
     if text == "⚙️ تنظیمات کلی استراتژی":
         await strategy_settings(update, context)
+    elif text == "🥇 نرخ لحظه‌ای طلا":
+        await gold_price(update, context)
     elif text:
         # Legacy-friendly flow: sending a coin name as plain text adds it.
         await _add_symbol_requested(update, context, text)
+
+
+async def gold_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Fetch and send the latest 18K gold price on demand."""
+    if not await _authorized(update, context):
+        return
+    try:
+        market = await asyncio.to_thread(NerkhAraClient().fetch)
+        lines = [
+            "🥇 نرخ لحظه‌ای طلای ۱۸ عیار",
+            f"قیمت هر گرم: {format_toman(market.price_toman)}",
+            f"زمان آخرین به‌روزرسانی: {market.updated_at.strftime('%Y-%m-%d %H:%M UTC')}",
+            f"دلار آزاد: {format_toman(market.usd_toman)}" if market.usd_toman else "دلار آزاد: در دسترس نیست",
+            f"انس جهانی: {market.ounce_usd:,.2f} دلار" if market.ounce_usd else "انس جهانی: در دسترس نیست",
+            "منبع: NerkhAra",
+        ]
+        await _reply_temporary(update, context, "\\n".join(lines))
+    except Exception:
+        logger.exception("Could not fetch on-demand 18K gold price.")
+        await _reply_temporary(
+            update, context,
+            "⚠️ دریافت نرخ طلا از NerkhAra فعلاً ممکن نشد. کمی بعد دوباره تلاش کن.",
+        )
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -449,7 +476,7 @@ def build_telegram_application(token: str, allowed_chat_id: str) -> Application:
         ("demo", demo), ("open", open_positions), ("panel", demo_panel),
         ("history", trade_history), ("stats", stats), ("help", help_command),
         ("add", add_symbol), ("remove", remove_symbol), ("symbols", list_symbols),
-        ("strategy", strategy_settings),
+        ("strategy", strategy_settings), ("goldprice", gold_price),
     ):
         application.add_handler(CommandHandler(command, callback))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, menu_router))
