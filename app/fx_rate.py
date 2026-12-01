@@ -59,7 +59,7 @@ class FreeMarketUsdRate:
     def get_rate(self) -> UsdRate | None:
         now = time.monotonic()
         with self._lock:
-            if self._cached is not None and now - self._checked_at < CACHE_SECONDS:
+            if now - self._checked_at < CACHE_SECONDS:
                 return self._cached
             try:
                 response = requests.get(RATE_URL, timeout=REQUEST_TIMEOUT_SECONDS)
