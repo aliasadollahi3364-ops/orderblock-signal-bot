@@ -116,10 +116,12 @@ async def run_crypto_scanner(settings: Settings) -> None:
                 "NONE": "واگرایی RSI مشاهده نشد",
                 "DISABLED": "نمایش واگرایی خاموش",
             }.get(signal.rsi_divergence, "نامشخص")
+            method_caption = {
+                "ORDER_BLOCK": "OB", "ORDER_BLOCK_SWEEP": "OB + SWEEP",
+                "TRENDLINE": "خط روند", "RSI_BOLLINGER": "RSI + بولینگر",
+            }.get(signal.method, signal.method)
             caption = (
-                f"📣 سیگنال استراتژی | {signal.symbol}\n"
-                f"جهت: {signal.side} | روش: { {'ORDER_BLOCK': 'OB', 'ORDER_BLOCK_SWEEP': 'OB + SWEEP', 'TRENDLINE': 'خط روند', 'RSI_BOLLINGER': 'RSI + بولینگر'}.get(signal.method, signal.method) }\n"
-                f"واگرایی RSI: {rsi_label}"
+                f"جهت: {signal.side} | روش: {method_caption}\\n"                f"واگرایی RSI: {rsi_label}"
                 + (f" | RSI: {signal.rsi_value:.1f}" if signal.rsi_value is not None else "")
                 + "\n"
                 f"ورود: {entry:g}\nحد ضرر: {stop:g}\n"
