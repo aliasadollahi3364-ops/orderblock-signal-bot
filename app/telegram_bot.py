@@ -8,6 +8,7 @@ from telegram import ReplyKeyboardMarkup, Update
 from telegram.ext import Application, ApplicationBuilder, CommandHandler, ContextTypes, MessageHandler, filters
 
 from app.runtime import runtime
+from app.fx_rate import format_price, rate_source_line
 from app.strategy_pine_v6 import StrategyConfig
 
 logger = logging.getLogger(__name__)
@@ -122,8 +123,9 @@ async def open_positions(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     for p in positions:
         lines.append(
             f"{p.symbol} | {p.side.value}\n"
-            f"ورود: {p.entry:g} | حد ضرر: {p.stop:g}\n"
-            f"TP1: {p.tp1:g} | TP2: {p.tp2:g} | TP3: {p.tp3:g}"
+            f"ورود: {format_price(p.entry)}\nحد ضرر: {format_price(p.stop)}\n"
+            f"TP1: {format_price(p.tp1)}\nTP2: {format_price(p.tp2)}\nTP3: {format_price(p.tp3)}"
+            + (("\n" + rate_source_line()) if rate_source_line() else "")
         )
     await _reply_temporary(update, context, "\n\n".join(lines))
 
@@ -205,9 +207,10 @@ async def trade_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         state = "باز" if not p.closed else ("سود" if p.realized_pnl > 0 else "زیان" if p.realized_pnl < 0 else "سربه‌سر")
         lines.append(
             f"\n{p.symbol} | {p.side.value} | {state}\n"
-            f"ورود: {p.entry:g} | حدضرر اولیه: {p.initial_stop:g}\n"
-            f"TP1: {p.tp1:g} | TP2: {p.tp2:g} | TP3: {p.tp3:g}\n"
-            f"سود/زیان تحقق‌یافته: {p.realized_pnl:+.4f} USDT\n"
+            f"ورود: {format_price(p.entry)}\nحدضرر اولیه: {format_price(p.initial_stop)}\n"
+            f"TP1: {format_price(p.tp1)}\nTP2: {format_price(p.tp2)}\nTP3: {format_price(p.tp3)}\n"
+            + ((rate_source_line() + "\n") if rate_source_line() else "")
+            + f"سود/زیان تحقق‌یافته: {p.realized_pnl:+.4f} USDT\n"
             f"زمان ورود: {p.opened_at or 'نامشخص'}"
         )
     await _reply_temporary(update, context, "\n".join(lines))
