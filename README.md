@@ -17,7 +17,11 @@ The crypto scanner ports `WEEX_OrderBlock_Trendline_Improved_v6.pine` and proces
 - **Independent OB entry:** optional initial-touch/freshness checks, mandatory 15m CHoCH/BOS, a later retest of the OB zone, then a confirming candle.
 - **Liquidity sweep:** a wick crosses the OB edge and the candle closes back inside the zone; entry waits for a later confirmation candle. The stop is placed beyond the sweep extreme.
 - **Independent trendline entry:** three confirmed pivots validate the line; a candle must close beyond it, then price must pull back to the line and a confirming candle must close in the breakout direction. No OB or CHoCH is required for this route.
-- The OB and trendline routes use their respective 4H SMA200 settings. RSI divergence is informational and does not block entries.
+- The OB and trendline routes use their respective 4H SMA200 settings. RSI divergence remains informational and does not block entries.
+- **Independent RSI + Bollinger entry:** on a confirmed 15m candle, RSI must first reach an extreme (default oversold 23 / overbought 69), then the smoothed RSI must cross the SMA middle line of the RSI Bollinger calculation. Defaults: RSI 14, EMA smoothing 5, signal EMA 9, Bollinger middle 20.
+- **RSI OB gate:** enabled by default; only active, unused, direction-matched 4H OBs with score >= 70 and within 0.50 × the 15m ATR qualify. 4H trend alignment is also required by default. This filter can be switched off in `/strategy`.
+- **RSI risk:** shared 1% account-risk sizing; default stop is 14-period ATR × 1.5 (also supports signal-candle or fixed-percent stops); RSI final target is 5R. The demo ledger manages the same staged 1R / 2R / final-R targets as other strategy entries.
+- One open position per symbol. If RSI and OB/trendline signal together in the same direction, only one entry is recorded; opposing signals on the same candle are ignored.
 - No limit-entry orders are created. Entries are recorded directly in the internal demo account. Do not merge older bot strategies or add filters absent from the supplied Pine source.
 
 ## Demo trade management

@@ -286,6 +286,9 @@ STRATEGY_BOOL_SETTINGS = {
     "use_sma200_trendline_filter": "فیلتر SMA200 خط روند",
     "use_sma200_filter": "فیلتر SMA200 اردربلاک",
     "enable_rsi_divergence": "نمایش واگرایی RSI (غیرفیلتر ورود)",
+    "enable_rsi_engine": "فعال‌سازی موتور مستقل RSI + بولینگر",
+    "rsi_require_ob": "الزام نزدیکی موتور RSI به OB معتبر",
+    "rsi_require_trend_alignment": "الزام هم‌جهتی RSI با روند ۴ ساعته",
     "use_ob_boundary_sl": "حدضرر مرز اردربلاک",
 }
 STRATEGY_NUMBER_SETTINGS = {
@@ -298,6 +301,28 @@ STRATEGY_NUMBER_SETTINGS = {
     "min_confirm_body_atr": ("حداقل قدرت کندل تأیید برحسب ATR", 0.0, 2.0),
     "retest_atr": ("تلورانس پولبک به OB برحسب ATR", 0.0, 2.0),
     "trendline_ob_distance_atr": ("حداکثر فاصله خط روند تا OB برحسب ATR", 0.0, 5.0),
+    "rsi_engine_length": ("طول RSI موتور مستقل", 2, 100),
+    "rsi_smooth_length": ("طول هموارسازی RSI", 1, 100),
+    "rsi_signal_length": ("طول خط سیگنال RSI", 1, 100),
+    "rsi_bb_length": ("طول خط میانی بولینگر RSI", 1, 100),
+    "rsi_extreme_high": ("اشباع خرید شدید RSI", 60, 100),
+    "rsi_extreme_low": ("اشباع فروش شدید RSI", 0, 40),
+    "rsi_ob_distance_atr": ("فاصله مجاز RSI تا OB برحسب ATR", 0.0, 5.0),
+    "rsi_atr_length": ("طول ATR حدضرر RSI", 1, 100),
+    "rsi_atr_multiplier": ("ضریب ATR حدضرر RSI", 0.1, 10.0),
+    "rsi_fixed_sl_percent": ("درصد حدضرر ثابت RSI", 0.01, 20.0),
+    "rsi_risk_reward": ("نسبت هدف موتور RSI (R)", 0.1, 10.0),
+}
+STRATEGY_CHOICE_SETTINGS = {
+    "rsi_smooth_mode": {
+        "none": "NONE", "بدون هموارسازی": "NONE",
+        "ema": "EMA", "sma": "SMA", "rma": "RMA",
+    },
+    "rsi_signal_mode": {"ema": "EMA", "sma": "SMA", "rma": "RMA"},
+    "rsi_sl_mode": {
+        "candle": "SIGNAL_CANDLE", "کندل سیگنال": "SIGNAL_CANDLE",
+        "atr": "ATR", "fixed": "FIXED_PERCENT", "درصد ثابت": "FIXED_PERCENT",
+    },
 }
 
 def _strategy_settings_text() -> str:
@@ -307,10 +332,16 @@ def _strategy_settings_text() -> str:
         lines.append(f"{label}: {'روشن' if getattr(cfg, key) else 'خاموش'}")
     lines += [
         f"ریسک هر معامله: {cfg.risk_percent:g}٪",
-        f"هدف نهایی: {cfg.risk_reward:g}R (یک هدف، مطابق Pine)",
+        f"هدف نهایی OB: {cfg.risk_reward:g}R | هدف نهایی RSI: {cfg.rsi_risk_reward:g}R",
         f"فاصله حدضرر ATR: {cfg.sl_buffer_atr:g}",
         f"حداکثر کندل از لمس OB: {cfg.max_bars_since_touch}",
         f"حداقل امتیاز اعتبار OB: {cfg.min_ob_score}/100",
+        f"موتور RSI + بولینگر: {'روشن' if cfg.enable_rsi_engine else 'خاموش'} | RSI {cfg.rsi_engine_length} | هموارسازی {cfg.rsi_smooth_mode}({cfg.rsi_smooth_length})",
+        f"خط سیگنال: {cfg.rsi_signal_mode}({cfg.rsi_signal_length}) | خط میانی بولینگر: {cfg.rsi_bb_length}",
+        f"اشباع شدید: خرید {cfg.rsi_extreme_high} / فروش {cfg.rsi_extreme_low}",
+        f"فیلتر OB برای RSI: {'روشن' if cfg.rsi_require_ob else 'خاموش'} | فاصله {cfg.rsi_ob_distance_atr:g} ATR | هم‌جهتی روند: {'روشن' if cfg.rsi_require_trend_alignment else 'خاموش'}",
+        f"حدضرر RSI: {cfg.rsi_sl_mode} | ATR {cfg.rsi_atr_length} × {cfg.rsi_atr_multiplier:g} | ثابت {cfg.rsi_fixed_sl_percent:g}% | هدف {cfg.rsi_risk_reward:g}R",
+        "منطق RSI: ابتدا اشباع شدید؛ سپس کراس RSI هموارشده با خط میانی بولینگر",
         "مسیر OB: تغییر ساختار + پولبک به خود محدوده OB + کندل تأیید (اجباری)",
         "مسیر خط روند: دو پیوت تأییدشده + خط نزدیک OB معتبر + شکست + تأیید در کندل بلافاصله بعدی",
         f"حداکثر فاصله خط روند تا OB: {cfg.trendline_ob_distance_atr:g} ATR",
@@ -320,8 +351,13 @@ def _strategy_settings_text() -> str:
         "",
         "تغییر روشن/خاموش:",
         "/strategy enable_trendline_signals on یا off",
+        "/strategy enable_rsi_engine on یا off",
+        "/strategy rsi_require_ob on یا off",
+        "/strategy rsi_smooth_mode ema|sma|rma|none",
+        "/strategy rsi_sl_mode atr|candle|fixed",
         "تغییر عددی:",
         "/strategy risk_percent 1.0",
+        "/strategy rsi_risk_reward 5.0",
         "نام گزینه‌ها را دقیقاً مانند نمونه وارد کن.",
         "تنظیمات در SQLite ذخیره می‌شوند و بعد از راه‌اندازی مجدد باقی می‌مانند.",
         "ورود مستقیم با یک هدف نهایی مطابق Pine؛ حساب دمو و معاملات واقعی خاموش است.",
@@ -352,10 +388,20 @@ async def strategy_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) 
             value = float(raw_value)
             if not minimum <= value <= maximum:
                 raise ValueError(f"مقدار {key} باید بین {minimum} و {maximum} باشد.")
-            if key in {"max_bars_since_touch", "trendline_pullback_max_wait", "min_ob_score"}:
+            integer_keys = {
+                "max_bars_since_touch", "trendline_pullback_max_wait", "min_ob_score",
+                "rsi_engine_length", "rsi_smooth_length", "rsi_signal_length",
+                "rsi_bb_length", "rsi_extreme_high", "rsi_extreme_low", "rsi_atr_length",
+            }
+            if key in integer_keys:
                 if not value.is_integer():
                     raise ValueError(f"{key} باید عدد صحیح باشد.")
                 value = int(value)
+        elif key in STRATEGY_CHOICE_SETTINGS:
+            choices = STRATEGY_CHOICE_SETTINGS[key]
+            if raw_value not in choices:
+                raise ValueError(f"مقدار نامعتبر برای {key}. گزینه‌های مجاز: {', '.join(choices)}")
+            value = choices[raw_value]
         else:
             raise ValueError("این گزینه قابل تغییر نیست یا شناخته نشد.")
         updated = replace(cfg, **{key: value})
