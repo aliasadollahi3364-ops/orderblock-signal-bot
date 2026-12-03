@@ -105,6 +105,30 @@ def test_pine_risk_sized_entry_uses_three_staged_bot_targets():
     assert position.quantity_remaining == pytest.approx(0.0)
 
 
+def test_virtual_targets_advance_one_stage_per_bar_without_partial_close():
+    account = DemoAccount(fee_rate=0)
+    position = account.open_position(
+        "BTC/USDT", Side.LONG, 100.0, 98.0,
+        risk_percent=1.0, risk_reward=5.0,
+    )
+
+    # A single candle spans TP1 and TP2, but only TP1 may advance.
+    events = account.process_candle(high=104.5, low=101.5, symbol="BTC/USDT")
+    assert [event["type"] for event in events] == ["TP1"]
+    assert position.tp1_done is True
+    assert position.tp2_done is False
+    assert position.quantity_remaining == pytest.approx(position.quantity_initial)
+    assert position.realized_pnl == pytest.approx(0.0)
+    assert position.stop == pytest.approx(100.0)
+
+    events = account.process_candle(high=104.5, low=102.5, symbol="BTC/USDT")
+    assert [event["type"] for event in events] == ["TP2"]
+    assert position.tp2_done is True
+    assert position.quantity_remaining == pytest.approx(position.quantity_initial)
+    assert position.stop == pytest.approx(102.0)
+    assert position.tp3 == pytest.approx(105.0)
+
+
 def test_pine_risk_sized_short_uses_three_targets_below_entry():
     account = DemoAccount(fee_rate=0)
     position = account.open_position(
