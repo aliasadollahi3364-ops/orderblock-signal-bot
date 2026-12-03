@@ -79,10 +79,12 @@ def test_order_block_sweep_waits_for_a_later_confirmation_candle():
 def test_trendline_entry_uses_two_pivots_and_only_the_immediate_next_candle():
     cfg = StrategyConfig(
         pivot15=3, atr_len=1, use_sma200_trendline_filter=False,
-        use_sma200_filter=False, use_trend_filter=False, sl_buffer_atr=0.1,
+        use_sma200_filter=False, sl_buffer_atr=0.1,
         enable_trendline_signals=True, trendline_ob_distance_atr=0.75,
     )
     engine = OrderBlockStrategy("BTC/USDT", cfg)
+    # Trendline entries must not be gated by the separate 4H OB trend direction.
+    engine.trend4h = -1
     engine.candles15.append(bar(1, 104.0, 105.0, 103.0, 105.0))
     engine._last_15m_timestamp = 1
     engine._tr15.append(2.0)
