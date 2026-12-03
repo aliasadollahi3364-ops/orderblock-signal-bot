@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import uvicorn
 from telegram import Bot
@@ -13,7 +13,7 @@ from app.charting import make_signal_chart
 from app.config import Settings
 from app.demo import DemoAccount
 from app.fx_rate import format_price, rate_source_line
-from app.gold_signals import GoldSignalEngine, POLL_SECONDS, format_gold_signal
+from app.gold_signals import GoldSignalEngine, POLL_SECONDS, format_gold_signal, format_toman
 from app.market_data import WeexMarketData
 from app.scanner import AutomaticScanner, open_demo_from_signal
 from app.runtime import runtime
@@ -340,7 +340,8 @@ async def run_gold_signal_scanner(settings: Settings) -> None:
             await asyncio.sleep(init_delay)
             init_delay = min(init_delay * 2, 60)
     engine = GoldSignalEngine(settings.database_path)
-    logger.info("18K gold signal engine started; NerkhAra polling every %s seconds.", POLL_SECONDS)
+    logger.info("18K gold signal engine started; NerkhAra polling every %s seconds; price report every 2 hours.", POLL_SECONDS)
+    next_price_report_at = None
     try:
         while True:
             try:
@@ -349,6 +350,31 @@ async def run_gold_signal_scanner(settings: Settings) -> None:
                     "NerkhAra 18K gold: %.0f toman/g; sampled at %s",
                     market.price_toman, market.updated_at.isoformat(),
                 )
+                # Send one plain price report immediately after startup, then every 2 hours.
+                report_now = datetime.now(timezone.utc)
+                if next_price_report_at is None or report_now >= next_price_report_at:
+                    price_report = (
+                        "🥇 گزارش دوره‌ای قیمت طلای ۱۸ عیار\\n"
+                        f"قیمت هر گرم: {format_toman(market.price_toman)}\\n"
+                        f"دلار آزاد: {format_toman(market.usd_toman) if market.usd_toman else 'در دسترس نیست'}\\n"
+                        f"انس جهانی: {market.ounce_usd:,.2f} دلار" if market.ounce_usd else
+                        "🥇 گزارش دوره‌ای قیمت طلای ۱۸ عیار\\n"
+                        f"قیمت هر گرم: {format_toman(market.price_toman)}\\n"
+                        f"دلار آزاد: {format_toman(market.usd_toman) if market.usd_toman else 'در دسترس نیست'}\\n"
+                        "انس جهانی: در دسترس نیست"
+                    )
+                    price_report += (
+                        f"\\nزمان آخرین به‌روزرسانی: {market.updated_at.strftime('%Y-%m-%d %H:%M UTC')}\\n"
+                        "منبع: NerkhAra\\n"
+                        "این پیام فقط گزارش قیمت است و سیگنال یا معامله ایجاد نمی‌کند."
+                    )
+                    await bot.send_message(
+                        chat_id=settings.telegram_chat_id,
+                        text=price_report,
+                        disable_web_page_preview=True,
+                    )
+                    next_price_report_at = report_now + timedelta(hours=2)
+                    logger.info("Periodic 18K gold price report sent; next report at %s.", next_price_report_at.isoformat())
                 # Send each entry/target/stop event once; progress is persisted in SQLite.
                 for candle_time, event_key, event_text in engine.pending_events(market):
                     await bot.send_message(
