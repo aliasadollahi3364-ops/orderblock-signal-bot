@@ -241,6 +241,12 @@ class OrderBlockStrategy:
             self.trend4h,self.sma200_4h,method,rr,None,state,rsi,ob.score if ob else None)
 
     def on_15m_close(self,candle:Candle)->Optional[Signal]:
+        """Backward-compatible single-signal interface."""
+        signals=self.on_15m_close_all(candle)
+        return signals[0] if signals else None
+
+    def on_15m_close_all(self,candle:Candle)->list[Signal]:
+        """Return every independently-qualified engine signal for this candle."""
         if self._last_15m_timestamp is not None and candle.timestamp<=self._last_15m_timestamp:
             raise ValueError("15m candles must be strictly chronological.")
         self.last_early_warning=None; bars=self.candles15; prev_close=bars[-1].close if bars else None
@@ -291,6 +297,7 @@ class OrderBlockStrategy:
 
         # A trendline is eligible only when it is within the configured ATR distance
         # of an active, unused, directional, sufficiently-scored 4H order block.
+        consumed_obs=[]
         def nearby_ob(direction, level, entry_price=None, required_zone=None):
             candidates=[]
             for zone in self.order_blocks:
@@ -372,7 +379,7 @@ class OrderBlockStrategy:
 
         # OB route: score threshold -> initial touch -> CHoCH/BOS -> OB retest -> candle confirmation.
         ob_tol=atr*cfg.retest_atr
-        base_signal=None
+        base_signals=[]
         for ob in self.order_blocks:
             if not ob.active or ob.used or ob.score<cfg.min_ob_score:continue
             d,top,bottom=ob.direction,ob.top,ob.bottom
@@ -409,27 +416,29 @@ class OrderBlockStrategy:
                 ref=min(self.last_pl15,bottom,ob.sweep_extreme) if ob.sweep_extreme is not None else (min(self.last_pl15,bottom) if cfg.use_ob_boundary_sl else self.last_pl15)
                 stop=ref-atr*cfg.sl_buffer_atr
                 if stop<candle.close and candle.close-stop>=cfg.min_tick and (not cfg.use_sma200_filter or (sma is not None and candle.close>sma)):
-                    ob.used=True
-                    base_signal=self._signal("BUY",candle,atr,stop,"ORDER_BLOCK_SWEEP" if bull_sweep else "ORDER_BLOCK",idx,ob)
-                    break
+                    method="ORDER_BLOCK_SWEEP" if bull_sweep else "ORDER_BLOCK"
+                    if not any(item.method==method for item in base_signals):
+                        base_signals.append(self._signal("BUY",candle,atr,stop,method,idx,ob))
+                        consumed_obs.append(ob)
             if d==-1 and (bear_normal or bear_sweep) and bear_power and self.last_ph15 is not None:
                 ref=max(self.last_ph15,top,ob.sweep_extreme) if ob.sweep_extreme is not None else (max(self.last_ph15,top) if cfg.use_ob_boundary_sl else self.last_ph15)
                 stop=ref+atr*cfg.sl_buffer_atr
                 if stop>candle.close and stop-candle.close>=cfg.min_tick and (not cfg.use_sma200_filter or (sma is not None and candle.close<sma)):
-                    ob.used=True
-                    base_signal=self._signal("SELL",candle,atr,stop,"ORDER_BLOCK_SWEEP" if bear_sweep else "ORDER_BLOCK",idx,ob)
-                    break
+                    method="ORDER_BLOCK_SWEEP" if bear_sweep else "ORDER_BLOCK"
+                    if not any(item.method==method for item in base_signals):
+                        base_signals.append(self._signal("SELL",candle,atr,stop,method,idx,ob))
+                        consumed_obs.append(ob)
 
-        # Existing OB route has priority, followed by the independent trendline route.
-        if base_signal is None and trendline_long_signal and trendline_long_zone is not None and trendline_long_stop is not None:
-            trendline_long_zone.used=True
-            base_signal=self._signal("BUY",candle,atr,trendline_long_stop,"TRENDLINE",idx,trendline_long_zone)
-        if base_signal is None and trendline_short_signal and trendline_short_zone is not None and trendline_short_stop is not None:
-            trendline_short_zone.used=True
-            base_signal=self._signal("SELL",candle,atr,trendline_short_stop,"TRENDLINE",idx,trendline_short_zone)
+        # Collect each engine independently; one engine never suppresses another.
+        signals=list(base_signals)
+        if trendline_long_signal and trendline_long_zone is not None and trendline_long_stop is not None:
+            signals.append(self._signal("BUY",candle,atr,trendline_long_stop,"TRENDLINE",idx,trendline_long_zone))
+            consumed_obs.append(trendline_long_zone)
+        if trendline_short_signal and trendline_short_zone is not None and trendline_short_stop is not None:
+            signals.append(self._signal("SELL",candle,atr,trendline_short_stop,"TRENDLINE",idx,trendline_short_zone))
+            consumed_obs.append(trendline_short_zone)
 
-        # Independent RSI + Bollinger route. A qualifying 4H OB is only a gate;
-        # RSI entries do not consume that OB and may trigger again if rules recur.
+        # Independent RSI + Bollinger route; its OB gate is evaluated on the same candle snapshot.
         rsi_signal=None
         if rsi_candidate is not None:
             direction=1 if rsi_candidate.side=="BUY" else -1
@@ -453,9 +462,10 @@ class OrderBlockStrategy:
                     rsi_signal=self._signal(
                         rsi_candidate.side,candle,atr,stop,"RSI_BOLLINGER",idx,matching_ob,
                         risk_reward=cfg.rsi_risk_reward,rsi_value=rsi_candidate.rsi)
+        if rsi_signal is not None:
+            signals.append(rsi_signal)
 
-        # One entry per symbol: aligned engines produce one order; opposite signals cancel.
-        if base_signal is not None and rsi_signal is not None:
-            if base_signal.side!=rsi_signal.side:return None
-            return base_signal
-        return base_signal if base_signal is not None else rsi_signal
+        # Mark consumed OBs after all engines have evaluated this candle.
+        for zone in consumed_obs:
+            zone.used=True
+        return signals
