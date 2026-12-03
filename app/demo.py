@@ -122,8 +122,8 @@ class DemoAccount:
                 raise ValueError("Insufficient free demo margin for the Pine risk-based position size.")
             fee = notional * self.fee_rate
             direction = 1.0 if side is Side.LONG else -1.0
-            # Match the Pine virtual scanner: fixed staged targets at 1R, 2R and 2.5R.
-            # TP1/TP2 only advance the stop; the full demo quantity exits at TP3.
+            # Match the Pine scanner's staged targets at 1R, 2R and 2.5R.
+            # TP1 and TP2 each close 33% of the initial quantity; TP3 closes the remainder.
             targets = (
                 entry + direction * risk,
                 entry + direction * risk * 2.0,
@@ -277,6 +277,7 @@ class DemoAccount:
             events.append({"type": "TP1", "price": pos.tp1})
 
         elif pos.tp1_done and not pos.tp2_done and target_hit(pos.tp2):
+            self._close_fraction(pos, 0.33, pos.tp2)
             pos.tp2_done = True
             pos.stop = pos.tp1
             events.append({"type": "TP2", "price": pos.tp2})
@@ -331,9 +332,10 @@ class DemoAccount:
         def target_hit(target: float) -> bool:
             return high >= target if long_side else low <= target
 
-        # TP1 and TP2 are virtual milestones: no quantity is closed at either.
+        # Close 33% of the initial quantity at each of TP1 and TP2.
         # Only one stage may advance per candle; SL is checked before targets.
         if not pos.tp1_done and target_hit(pos.tp1):
+            self._close_fraction(pos, 0.33, pos.tp1)
             pos.tp1_done = True
             pos.stop = pos.entry
             events.append({"type": "TP1", "price": pos.tp1})
