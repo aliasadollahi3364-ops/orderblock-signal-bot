@@ -277,7 +277,6 @@ class DemoAccount:
             events.append({"type": "TP1", "price": pos.tp1})
 
         elif pos.tp1_done and not pos.tp2_done and target_hit(pos.tp2):
-            self._close_fraction(pos, 0.33, pos.tp2)
             pos.tp2_done = True
             pos.stop = pos.tp1
             events.append({"type": "TP2", "price": pos.tp2})
@@ -346,6 +345,7 @@ class DemoAccount:
                 events.append({"type": "BREAK_EVEN_STOP", "price": pos.stop})
                 return events
         elif pos.tp1_done and not pos.tp2_done and target_hit(pos.tp2):
+            self._close_fraction(pos, 0.33, pos.tp2)
             pos.tp2_done = True
             pos.stop = pos.tp1
             events.append({"type": "TP2", "price": pos.tp2})
