@@ -33,6 +33,8 @@ class StrategyConfig:
     retest_atr:float=.15; use_confirm_strength:bool=True; min_confirm_body_atr:float=.20
     enable_trendline_signals:bool=True; use_sma200_trendline_filter:bool=True
     trendline_ob_distance_atr:float=.75
+    trendline_max_pivot_gap_bars:int=48
+    trendline_max_pivot_age_bars:int=64
     # Legacy persisted settings retained for backward compatibility; not used by the two-pivot entry path.
     trendline_touch_tolerance_atr:float=.35; trendline_retest_atr:float=.15
     trendline_pullback_max_wait:int=12; trendline_ob_touch_tolerance_atr:float=.35
@@ -54,6 +56,7 @@ class StrategyConfig:
     def __post_init__(self):
         for key in ("pivot4","body_len","ob_search","max_stored_ob","ob_atr_len","ob_volume_length",
                     "pivot15","max_wait","atr_len","max_bars_since_touch","trendline_pullback_max_wait",
+                    "trendline_max_pivot_gap_bars","trendline_max_pivot_age_bars",
                     "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback",
                     "rsi_engine_length","rsi_smooth_length","rsi_signal_length","rsi_bb_length","rsi_atr_length"):
             if getattr(self,key)<1: raise ValueError(f"{key} must be positive")
@@ -263,7 +266,10 @@ class OrderBlockStrategy:
         r_now=r_prev=s_now=s_prev=None
         r_valid=(self.prev_ph15 is not None and self.last_ph15 is not None and
                  self.prev_ph15_bar is not None and self.last_ph15_bar is not None and
-                 self.last_ph15_bar>self.prev_ph15_bar and self.last_ph15<self.prev_ph15)
+                 self.last_ph15_bar>self.prev_ph15_bar and
+                 self.last_ph15_bar-self.prev_ph15_bar<=cfg.trendline_max_pivot_gap_bars and
+                 idx-self.last_ph15_bar<=cfg.trendline_max_pivot_age_bars and
+                 self.last_ph15<self.prev_ph15)
         if r_valid:
             slope=(self.last_ph15-self.prev_ph15)/(self.last_ph15_bar-self.prev_ph15_bar)
             r_valid=slope<0
@@ -272,7 +278,10 @@ class OrderBlockStrategy:
                 r_prev=self._line_value(self.prev_ph15,self.prev_ph15_bar,self.last_ph15,self.last_ph15_bar,idx-1)
         s_valid=(self.prev_pl15 is not None and self.last_pl15 is not None and
                  self.prev_pl15_bar is not None and self.last_pl15_bar is not None and
-                 self.last_pl15_bar>self.prev_pl15_bar and self.last_pl15>self.prev_pl15)
+                 self.last_pl15_bar>self.prev_pl15_bar and
+                 self.last_pl15_bar-self.prev_pl15_bar<=cfg.trendline_max_pivot_gap_bars and
+                 idx-self.last_pl15_bar<=cfg.trendline_max_pivot_age_bars and
+                 self.last_pl15>self.prev_pl15)
         if s_valid:
             slope=(self.last_pl15-self.prev_pl15)/(self.last_pl15_bar-self.prev_pl15_bar)
             s_valid=slope>0
@@ -282,10 +291,12 @@ class OrderBlockStrategy:
 
         # A trendline is eligible only when it is within the configured ATR distance
         # of an active, unused, directional, sufficiently-scored 4H order block.
-        def nearby_ob(direction, level):
+        def nearby_ob(direction, level, entry_price=None, required_zone=None):
             candidates=[]
             for zone in self.order_blocks:
                 if not zone.active or zone.used or zone.direction!=direction or zone.score<cfg.min_ob_score:
+                    continue
+                if required_zone is not None and zone is not required_zone:
                     continue
                 if cfg.use_trend_filter and not (
                     (direction==1 and self.trend4h==1) or
@@ -293,8 +304,13 @@ class OrderBlockStrategy:
                 ):
                     continue
                 gap=max(zone.bottom-level, level-zone.top, 0.0)
-                if gap<=atr*cfg.trendline_ob_distance_atr:
-                    candidates.append((gap,zone))
+                if gap>atr*cfg.trendline_ob_distance_atr:
+                    continue
+                if entry_price is not None:
+                    entry_gap=max(zone.bottom-entry_price, entry_price-zone.top, 0.0)
+                    if entry_gap>atr*cfg.trendline_ob_distance_atr:
+                        continue
+                candidates.append((gap,zone))
             return min(candidates,key=lambda item:item[0])[1] if candidates else None
 
         break_up=(cfg.enable_trendline_signals and r_valid and r_now is not None and
@@ -329,7 +345,7 @@ class OrderBlockStrategy:
 
         if self._long_pending and self._long_break_bar is not None:
             if idx==self._long_break_bar+1:
-                zone=nearby_ob(1,self._long_level)
+                zone=nearby_ob(1,self._long_level,entry_price=candle.close,required_zone=self._long_ob)
                 stop=self._long_sl
                 confirmed=candle.close>candle.open and candle.close>self._long_level
                 strong=(not cfg.use_confirm_strength or candle.close-candle.open>=atr*cfg.min_confirm_body_atr)
@@ -345,7 +361,7 @@ class OrderBlockStrategy:
 
         if self._short_pending and self._short_break_bar is not None:
             if idx==self._short_break_bar+1:
-                zone=nearby_ob(-1,self._short_level)
+                zone=nearby_ob(-1,self._short_level,entry_price=candle.close,required_zone=self._short_ob)
                 stop=self._short_sl
                 confirmed=candle.close<candle.open and candle.close<self._short_level
                 strong=(not cfg.use_confirm_strength or candle.open-candle.close>=atr*cfg.min_confirm_body_atr)
