@@ -342,7 +342,7 @@ class OrderBlockStrategy:
             if idx==self._long_break_bar+1:
                 zone=nearby_ob(1,self._long_level,entry_price=candle.close,required_zone=self._long_ob)
                 stop=self._long_sl
-                confirmed=candle.close>candle.open and candle.close>self._long_level
+                confirmed=candle.close>self._long_level
                 strong=(not cfg.use_confirm_strength or candle.close-candle.open>=atr*cfg.min_confirm_body_atr)
                 sma_allowed=(not cfg.use_sma200_trendline_filter or (sma is not None and candle.close>sma))
                 stop_valid=stop is not None and stop<candle.close and candle.close-stop>=cfg.min_tick
@@ -358,7 +358,7 @@ class OrderBlockStrategy:
             if idx==self._short_break_bar+1:
                 zone=nearby_ob(-1,self._short_level,entry_price=candle.close,required_zone=self._short_ob)
                 stop=self._short_sl
-                confirmed=candle.close<candle.open and candle.close<self._short_level
+                confirmed=candle.close<self._short_level
                 strong=(not cfg.use_confirm_strength or candle.open-candle.close>=atr*cfg.min_confirm_body_atr)
                 sma_allowed=(not cfg.use_sma200_trendline_filter or (sma is not None and candle.close<sma))
                 stop_valid=stop is not None and stop>candle.close and stop-candle.close>=cfg.min_tick
