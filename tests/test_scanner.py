@@ -665,6 +665,6 @@ def test_closed_trade_summary_is_created_from_the_final_exit_only():
     assert position.closed is True
     summary = _closed_trade_record(position, "2026-11-28T12:00:00+00:00", events)
     assert summary["type"] == "POSITION_CLOSED"
-    assert summary["exit_type"] == "STOP"
+    assert summary["exit_type"] == "BREAK_EVEN_STOP"
     assert summary["outcome"] in {"WIN", "LOSS", "BREAKEVEN"}
     assert summary["realized_pnl"] == pytest.approx(position.realized_pnl)
