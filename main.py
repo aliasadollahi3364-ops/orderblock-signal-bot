@@ -264,12 +264,12 @@ async def run_crypto_scanner(settings: Settings) -> None:
             }[event_type]
             pnl = float(event.get("realized_pnl", 0.0))
             notify(
-                f"🎯 {target_label} فعال شد | {event.get('symbol', '')}\\n"
-                f"جهت: {event.get('side', '')}\\n"
-                f"قیمت برخورد: {format_price(float(event.get('price', 0)))}\\n"
-                f"ورود: {format_price(float(event.get('entry', 0)))}\\n"
-                + (rate_source_line() + "\\\\n" if rate_source_line() else "")
-                + f"سود/زیان تحقق‌یافته تا این مرحله: {pnl:+.4f} USDT\\n"
+                f"🎯 {target_label} فعال شد | {event.get('symbol', '')}\n"
+                f"جهت: {event.get('side', '')}\n"
+                f"قیمت برخورد: {format_price(float(event.get('price', 0)))}\n"
+                f"ورود: {format_price(float(event.get('entry', 0)))}\n"
+                + (rate_source_line() + "\\\n" if rate_source_line() else "")
+                + f"سود/زیان تحقق‌یافته تا این مرحله: {pnl:+.4f} USDT\n"
                 + (
                     "۳۳٪ حجم بسته شد؛ حد ضرر به نقطه ورود منتقل شد."
                     if event_type == "TP1" else
@@ -277,7 +277,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
                     if event_type == "TP2" else
                     "باقی‌مانده پوزیشن بسته شد."
                 )
-                + "\\nمعاملات واقعی: خاموش"
+                + "\nمعاملات واقعی: خاموش"
             )
             return
         pnl = float(event.get("realized_pnl", 0.0))
@@ -354,18 +354,18 @@ async def run_gold_signal_scanner(settings: Settings) -> None:
                 report_now = datetime.now(timezone.utc)
                 if next_price_report_at is None or report_now >= next_price_report_at:
                     price_report = (
-                        "🥇 گزارش دوره‌ای قیمت طلای ۱۸ عیار\\n"
-                        f"قیمت هر گرم: {format_toman(market.price_toman)}\\n"
-                        f"دلار آزاد: {format_toman(market.usd_toman) if market.usd_toman else 'در دسترس نیست'}\\n"
+                        "🥇 گزارش دوره‌ای قیمت طلای ۱۸ عیار\n"
+                        f"قیمت هر گرم: {format_toman(market.price_toman)}\n"
+                        f"دلار آزاد: {format_toman(market.usd_toman) if market.usd_toman else 'در دسترس نیست'}\n"
                         f"انس جهانی: {market.ounce_usd:,.2f} دلار" if market.ounce_usd else
-                        "🥇 گزارش دوره‌ای قیمت طلای ۱۸ عیار\\n"
-                        f"قیمت هر گرم: {format_toman(market.price_toman)}\\n"
-                        f"دلار آزاد: {format_toman(market.usd_toman) if market.usd_toman else 'در دسترس نیست'}\\n"
+                        "🥇 گزارش دوره‌ای قیمت طلای ۱۸ عیار\n"
+                        f"قیمت هر گرم: {format_toman(market.price_toman)}\n"
+                        f"دلار آزاد: {format_toman(market.usd_toman) if market.usd_toman else 'در دسترس نیست'}\n"
                         "انس جهانی: در دسترس نیست"
                     )
                     price_report += (
-                        f"\\nزمان آخرین به‌روزرسانی: {market.updated_at.strftime('%Y-%m-%d %H:%M UTC')}\\n"
-                        "منبع: NerkhAra\\n"
+                        f"\nزمان آخرین به‌روزرسانی: {market.updated_at.strftime('%Y-%m-%d %H:%M UTC')}\n"
+                        "منبع: NerkhAra\n"
                         "این پیام فقط گزارش قیمت است و سیگنال یا معامله ایجاد نمی‌کند."
                     )
                     await bot.send_message(
