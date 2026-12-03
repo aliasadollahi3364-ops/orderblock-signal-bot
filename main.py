@@ -184,12 +184,11 @@ async def run_crypto_scanner(settings: Settings) -> None:
         )
 
     def on_signal(signal) -> None:
-        # Pine allows one open position per symbol. Account-wide free-margin
-        # limits must not suppress the strategy alert itself.
+        # Notify every independent engine signal; demo allows one open position per symbol.
         existing = runtime.account.positions.get(signal.symbol)
-        if existing is not None and not existing.closed:
-            return
-        position = open_demo_from_signal(signal)
+        position = None
+        if existing is None or existing.closed:
+            position = open_demo_from_signal(signal)
         entry = position.entry if position is not None else signal.entry
         stop = position.stop if position is not None else signal.stop
         direction = 1 if signal.side == "BUY" else -1
