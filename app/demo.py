@@ -103,9 +103,12 @@ class DemoAccount:
             notional = self.notional
             margin = self.margin_per_trade
             fee = notional * self.fee_rate
-            targets = ((entry + risk, entry + 2 * risk, entry + 3 * risk)
-                       if side is Side.LONG else
-                       (entry - risk, entry - 2 * risk, entry - 3 * risk))
+            direction = 1.0 if side is Side.LONG else -1.0
+            targets = (
+                entry + direction * risk,
+                entry + direction * risk * 2.0,
+                entry + direction * risk * 2.5,
+            )
             single_target = False
         else:
             if (risk_percent is None or risk_reward is None or not 0 < risk_percent <= 100
@@ -119,15 +122,12 @@ class DemoAccount:
                 raise ValueError("Insufficient free demo margin for the Pine risk-based position size.")
             fee = notional * self.fee_rate
             direction = 1.0 if side is Side.LONG else -1.0
-            # The bot uses three staged demo targets: 1R, 2R, then the
-            # configured final risk/reward target. This is a bot-only exit
-            # convention; it does not change the Pine signal conditions.
-            first_r = 1.0 if risk_reward >= 2.0 else risk_reward / 3.0
-            second_r = 2.0 if risk_reward >= 2.0 else risk_reward * 2.0 / 3.0
+            # Match the Pine virtual scanner: fixed staged targets at 1R, 2R and 2.5R.
+            # TP1/TP2 only advance the stop; the full demo quantity exits at TP3.
             targets = (
-                entry + direction * risk * first_r,
-                entry + direction * risk * second_r,
-                entry + direction * risk * risk_reward,
+                entry + direction * risk,
+                entry + direction * risk * 2.0,
+                entry + direction * risk * 2.5,
             )
             single_target = False
 
@@ -247,7 +247,7 @@ class DemoAccount:
         self.balance += gross - fee
 
     def _process_limit_legs(self, pos: DemoPosition, high: float, low: float, *, allow_targets: bool = True) -> list[dict[str, float | str]]:
-        """Manage all filled limit entries as one position with shared exits."""
+        """Legacy multi-leg positions use the same virtual 1R/2R/2.5R stages."""
         events: list[dict[str, float | str]] = []
         long_side = pos.side is Side.LONG
         stop_hit = low <= pos.stop if long_side else high >= pos.stop
@@ -264,16 +264,14 @@ class DemoAccount:
             events.append({"type": stop_event, "price": price})
             return events
 
-        # A limit may fill at any point inside this OHLC candle. Its earlier
-        # high/low cannot safely be used to award a profit target.
         if not allow_targets:
             return events
 
         def target_hit(target: float) -> bool:
             return high >= target if long_side else low <= target
 
+        # One stage per completed candle, matching the Pine scanner's state machine.
         if not pos.tp1_done and target_hit(pos.tp1):
-            self._close_fraction(pos, 0.33, pos.tp1)
             pos.tp1_done = True
             pos.stop = pos.entry
             events.append({"type": "TP1", "price": pos.tp1})
@@ -283,9 +281,7 @@ class DemoAccount:
                 pos.closed = True
                 events.append({"type": "BREAK_EVEN_STOP", "price": pos.stop})
                 return events
-
-        if not pos.tp2_done and target_hit(pos.tp2):
-            self._close_fraction(pos, 0.33, pos.tp2)
+        elif pos.tp1_done and not pos.tp2_done and target_hit(pos.tp2):
             pos.tp2_done = True
             pos.stop = pos.tp1
             events.append({"type": "TP2", "price": pos.tp2})
@@ -295,8 +291,7 @@ class DemoAccount:
                 pos.closed = True
                 events.append({"type": "TP1_TRAILING_STOP", "price": pos.stop})
                 return events
-
-        if not pos.tp3_done and target_hit(pos.tp3):
+        elif pos.tp2_done and not pos.tp3_done and target_hit(pos.tp3):
             self._close_fraction(pos, 1.0, pos.tp3)
             pos.tp3_done = True
             pos.closed = True
@@ -325,29 +320,19 @@ class DemoAccount:
             return self._process_limit_legs(pos, high, low, allow_targets=allow_targets)
 
         events: list[dict[str, float | str]] = []
-        if pos.single_target:
-            long_side = pos.side is Side.LONG
-            stop_hit = low <= pos.stop if long_side else high >= pos.stop
-            if stop_hit:
-                self._close_fraction(pos, 1.0, pos.stop)
-                pos.closed = True
-                return [{"type": "STOP", "price": pos.stop}]
-            if not allow_targets:
-                return events
-            target_hit = high >= pos.tp1 if long_side else low <= pos.tp1
-            if target_hit:
-                self._close_fraction(pos, 1.0, pos.tp1)
-                pos.tp1_done = pos.tp2_done = pos.tp3_done = True
-                pos.closed = True
-                events.append({"type": "TP", "price": pos.tp1})
-            return events
         long_side = pos.side is Side.LONG
         stop_hit = low <= pos.stop if long_side else high >= pos.stop
         if stop_hit:
             exit_price = pos.stop
             self._close_fraction(pos, 1.0, exit_price)
             pos.closed = True
-            events.append({"type": "STOP", "price": exit_price})
+            if pos.tp2_done:
+                exit_type = "TP1_TRAILING_STOP"
+            elif pos.tp1_done and abs(pos.stop - pos.entry) <= max(pos.entry, 1.0) * 1e-10:
+                exit_type = "BREAK_EVEN_STOP"
+            else:
+                exit_type = "STOP"
+            events.append({"type": exit_type, "price": exit_price})
             return events
 
         if not allow_targets:
@@ -356,8 +341,9 @@ class DemoAccount:
         def target_hit(target: float) -> bool:
             return high >= target if long_side else low <= target
 
+        # TP1 and TP2 are virtual milestones: no quantity is closed at either.
+        # Only one stage may advance per candle; SL is checked before targets.
         if not pos.tp1_done and target_hit(pos.tp1):
-            self._close_fraction(pos, 0.33, pos.tp1)
             pos.tp1_done = True
             pos.stop = pos.entry
             events.append({"type": "TP1", "price": pos.tp1})
@@ -367,9 +353,7 @@ class DemoAccount:
                 pos.closed = True
                 events.append({"type": "BREAK_EVEN_STOP", "price": pos.stop})
                 return events
-
-        if not pos.tp2_done and target_hit(pos.tp2):
-            self._close_fraction(pos, 0.33, pos.tp2)
+        elif pos.tp1_done and not pos.tp2_done and target_hit(pos.tp2):
             pos.tp2_done = True
             pos.stop = pos.tp1
             events.append({"type": "TP2", "price": pos.tp2})
@@ -379,8 +363,7 @@ class DemoAccount:
                 pos.closed = True
                 events.append({"type": "TP1_TRAILING_STOP", "price": pos.stop})
                 return events
-
-        if not pos.tp3_done and target_hit(pos.tp3):
+        elif pos.tp2_done and not pos.tp3_done and target_hit(pos.tp3):
             self._close_fraction(pos, 1.0, pos.tp3)
             pos.tp3_done = True
             pos.closed = True
