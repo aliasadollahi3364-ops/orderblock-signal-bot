@@ -298,11 +298,6 @@ class OrderBlockStrategy:
                     continue
                 if required_zone is not None and zone is not required_zone:
                     continue
-                if cfg.use_trend_filter and not (
-                    (direction==1 and self.trend4h==1) or
-                    (direction==-1 and self.trend4h==-1)
-                ):
-                    continue
                 gap=max(zone.bottom-level, level-zone.top, 0.0)
                 if gap>atr*cfg.trendline_ob_distance_atr:
                     continue
