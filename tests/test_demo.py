@@ -171,6 +171,24 @@ def test_short_pine_targets_close_33_percent_at_tp1_and_tp2_then_remainder_at_tp
     assert position.realized_pnl == pytest.approx(1.84)
 
 
+def test_break_even_stop_after_tp1_closes_only_the_remaining_67_percent():
+    account = DemoAccount(fee_rate=0)
+    position = account.open_position(
+        "BTC/USDT", Side.LONG, 100.0, 98.0,
+        risk_percent=1.0, risk_reward=2.5,
+    )
+
+    events = account.process_candle(high=102.1, low=101.0, symbol="BTC/USDT")
+    assert [event["type"] for event in events] == ["TP1"]
+    assert position.quantity_remaining == pytest.approx(0.335)
+
+    events = account.process_candle(high=101.0, low=99.5, symbol="BTC/USDT")
+    assert [event["type"] for event in events] == ["BREAK_EVEN_STOP"]
+    assert position.closed is True
+    assert position.quantity_remaining == pytest.approx(0.0)
+    assert position.realized_pnl == pytest.approx(0.33)
+
+
 def test_pine_risk_reward_accepts_the_full_input_range():
     account = DemoAccount(fee_rate=0)
     low_rr = account.open_position(
