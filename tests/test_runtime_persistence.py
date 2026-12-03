@@ -204,16 +204,19 @@ def _assert_closed_trade_snapshot_survives_restart(tmp_path, exit_kind):
     store.mark_notification_delivered(fill_id, "1970-01-01T00:31:00+00:00")
 
     if exit_kind == "STOP":
-        candle = {"high": 105, "low": 97}
+        exit_events = account.process_candle(high=105, low=97, symbol="BTC/USDT")
+        expected_exit_types = ["STOP"]
     elif exit_kind == "TP3":
-        candle = {"high": position.tp3 + 1, "low": position.tp1 + 1}
+        exit_events = []
+        for high, low in (
+            (position.tp1 + 1, position.tp1 + 0.1),
+            (position.tp2 + 1, position.tp1 + 0.1),
+            (position.tp3 + 1, position.tp2 + 0.1),
+        ):
+            exit_events.extend(account.process_candle(high=high, low=low, symbol="BTC/USDT"))
+        expected_exit_types = ["TP1", "TP2", "TP3"]
     else:
         raise AssertionError(f"Unexpected exit kind: {exit_kind}")
-
-    exit_events = account.process_candle(
-        high=candle["high"], low=candle["low"], symbol="BTC/USDT",
-    )
-    expected_exit_types = ["STOP"] if exit_kind == "STOP" else ["TP1", "TP2", "TP3"]
     assert [event["type"] for event in exit_events] == expected_exit_types
     assert position.closed is True
     assert position.quantity_remaining == 0
@@ -426,17 +429,19 @@ def _assert_two_filled_legs_exit_survives_restart(tmp_path, exit_kind):
     ]
 
     if exit_kind == "STOP":
-        high, low = 105, 97
+        exit_events = restored_account.process_candle(high=105, low=97, symbol="BTC/USDT")
         expected = ["STOP"]
     elif exit_kind == "TP3":
-        high, low = restored.tp3 + 1, restored.tp1 + 0.1
+        exit_events = []
+        for high, low in (
+            (restored.tp1 + 1, restored.tp1 + 0.1),
+            (restored.tp2 + 1, restored.tp1 + 0.1),
+            (restored.tp3 + 1, restored.tp2 + 0.1),
+        ):
+            exit_events.extend(restored_account.process_candle(high=high, low=low, symbol="BTC/USDT"))
         expected = ["TP1", "TP2", "TP3"]
     else:
         raise AssertionError(f"Unexpected exit kind: {exit_kind}")
-
-    exit_events = restored_account.process_candle(
-        high=high, low=low, symbol="BTC/USDT",
-    )
     assert [event["type"] for event in exit_events] == expected
     assert restored.closed is True
     assert restored.quantity_remaining == pytest.approx(0)
