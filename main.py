@@ -210,7 +210,9 @@ async def run_crypto_scanner(settings: Settings) -> None:
             + f"زمان: {datetime.fromtimestamp((signal.timestamp + 15 * 60 * 1000) / 1000, timezone.utc).isoformat()}\n"
             + f"واگرایی RSI: {signal.rsi_divergence} | RSI: {signal.rsi_value}\n"
             + ("معامله در حساب دمو ثبت شد." if position is not None else
-               "سیگنال صادر شد؛ ثبت دمو به دلیل محدودیت موجودی/مارجین انجام نشد.")
+               ("سیگنال ارسال شد؛ به‌دلیل باز بودن پوزیشن همین نماد، معامله دمو‌ی جداگانه ثبت نشد."
+                if existing is not None and not existing.closed else
+                "سیگنال صادر شد؛ ثبت دمو به دلیل محدودیت موجودی/مارجین انجام نشد."))
             + "\nفقط حساب دمو؛ بدون سفارش واقعی."
         )
         if bot is not None:
