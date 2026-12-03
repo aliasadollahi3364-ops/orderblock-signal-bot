@@ -79,7 +79,7 @@ def test_order_block_sweep_waits_for_a_later_confirmation_candle():
 def test_trendline_entry_uses_two_pivots_and_only_the_immediate_next_candle():
     cfg = StrategyConfig(
         pivot15=3, atr_len=1, use_sma200_trendline_filter=False,
-        use_sma200_filter=False, sl_buffer_atr=0.1,
+        use_sma200_filter=False, use_confirm_strength=False, sl_buffer_atr=0.1,
         enable_trendline_signals=True, trendline_ob_distance_atr=0.75,
     )
     engine = OrderBlockStrategy("BTC/USDT", cfg)
@@ -101,8 +101,8 @@ def test_trendline_entry_uses_two_pivots_and_only_the_immediate_next_candle():
     assert engine._long_pending is True
     assert engine._long_ob is zone
 
-    # The next candle confirms above the broken line; it need not retest the line or OB.
-    signal = engine.on_15m_close(bar(3, 104.8, 106.0, 104.8, 105.8))
+    # The next candle is bearish but still closes above the broken line; candle color is ignored.
+    signal = engine.on_15m_close(bar(3, 106.2, 106.4, 104.8, 105.8))
     assert signal is not None
     assert signal.method == "TRENDLINE"
     assert signal.side == "BUY"
