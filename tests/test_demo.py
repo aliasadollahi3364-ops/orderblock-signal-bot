@@ -12,7 +12,7 @@ def test_demo_position_uses_fixed_margin_and_five_x_leverage():
     assert position.quantity_initial == pytest.approx(0.25)
     assert position.tp1 == pytest.approx(102.0)
     assert position.tp2 == pytest.approx(104.0)
-    assert position.tp3 == pytest.approx(106.0)
+    assert position.tp3 == pytest.approx(105.0)
 
 
 
@@ -72,7 +72,7 @@ def test_two_limit_fills_use_one_average_entry_and_shared_targets():
     assert [event['type'] for event in events] == ['TP1']
     assert position.tp1_done is True
     assert position.stop == pytest.approx(expected_entry)
-    assert position.quantity_remaining == pytest.approx(position.quantity_initial * 0.67)
+    assert position.quantity_remaining == pytest.approx(position.quantity_initial)
 
 def test_pine_risk_sized_entry_uses_three_staged_bot_targets():
     account = DemoAccount(fee_rate=0)
@@ -92,12 +92,12 @@ def test_pine_risk_sized_entry_uses_three_staged_bot_targets():
     events = account.process_candle(high=102.1, low=101.0, symbol="BTC/USDT")
     assert [event["type"] for event in events] == ["TP1"]
     assert position.closed is False
-    assert position.quantity_remaining == pytest.approx(0.335)
+    assert position.quantity_remaining == pytest.approx(position.quantity_initial)
 
     events = account.process_candle(high=104.1, low=102.5, symbol="BTC/USDT")
     assert [event["type"] for event in events] == ["TP2"]
     assert position.closed is False
-    assert position.quantity_remaining == pytest.approx(0.17)
+    assert position.quantity_remaining == pytest.approx(position.quantity_initial)
 
     events = account.process_candle(high=105.1, low=104.1, symbol="BTC/USDT")
     assert [event["type"] for event in events] == ["TP3"]
@@ -123,9 +123,9 @@ def test_pine_risk_reward_accepts_the_full_input_range():
         "BTC/USDT", Side.LONG, 100.0, 98.0,
         risk_percent=1.0, risk_reward=0.5,
     )
-    assert low_rr.tp1 == pytest.approx(100.0 + 1.0 / 3.0)
-    assert low_rr.tp2 == pytest.approx(100.0 + 2.0 / 3.0)
-    assert low_rr.tp3 == pytest.approx(101.0)
+    assert low_rr.tp1 == pytest.approx(102.0)
+    assert low_rr.tp2 == pytest.approx(104.0)
+    assert low_rr.tp3 == pytest.approx(105.0)
 
 
 def test_tp1_and_tp2_move_stop_as_agreed():
@@ -152,7 +152,7 @@ def test_short_targets_are_below_entry():
     position = account.open_position("ETH/USDT", Side.SHORT, 100.0, 102.0)
     assert position.tp1 == pytest.approx(98.0)
     assert position.tp2 == pytest.approx(96.0)
-    assert position.tp3 == pytest.approx(94.0)
+    assert position.tp3 == pytest.approx(95.0)
 
 
 def test_multiple_demo_positions_reserve_fixed_margin_each():
@@ -230,13 +230,15 @@ def test_sqlite_does_not_enable_unimplemented_demo_trailing_stop(tmp_path):
 
 
 
-def test_unrealized_pnl_uses_single_weighted_average_after_partial_target():
+def test_virtual_tp1_keeps_full_quantity_for_unrealized_pnl():
     account = DemoAccount(fee_rate=0)
     account.add_limit_fill("BTC/USDT", Side.LONG, 100.0, 95.0, leg_number=1)
     account.add_limit_fill("BTC/USDT", Side.LONG, 98.0, 95.0, leg_number=2)
-    account.process_candle(high=103.5, low=98.5, symbol="BTC/USDT")
+    account.process_candle(high=103.5, low=100.0, symbol="BTC/USDT")
     position = account.positions["BTC/USDT"]
-    expected = (101.0 - position.entry) * position.quantity_remaining
+    assert position.tp1_done is True
+    assert position.quantity_remaining == pytest.approx(position.quantity_initial)
+    expected = (101.0 - position.entry) * position.quantity_initial
     assert account.unrealized_pnl(101.0, "BTC/USDT") == pytest.approx(expected)
 
 
