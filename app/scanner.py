@@ -63,13 +63,13 @@ def _to_candles(rows: list[list[float]]) -> list[Candle]:
 
 
 def _ordered_feed(engine: OrderBlockStrategy, bars4: list[Candle],
-                  bars15: list[Candle]) -> tuple[Signal | None, EarlyWarning | None]:
+                  bars15: list[Candle]) -> tuple[list[Signal], EarlyWarning | None]:
     """Replay closed candles by close-time; process the final 15m bar before the new 4h close on boundary ties to avoid HTF lookahead."""
     events: list[tuple[int, int, Candle]] = []
     events.extend((bar.timestamp + MS_4H, 1, bar) for bar in bars4)
     events.extend((bar.timestamp + MS_15M, 0, bar) for bar in bars15)
     events.sort(key=lambda event: (event[0], event[1]))
-    latest_signal = None
+    latest_signals: list[Signal] = []
     latest_warning = None
     now_ms = int(time.time() * 1000)
     for close_time, kind, bar in events:
@@ -78,20 +78,20 @@ def _ordered_feed(engine: OrderBlockStrategy, bars4: list[Candle],
         if kind == 1:
             engine.on_4h_close(bar)
         else:
-            signal = engine.on_15m_close(bar)
-            if signal is not None:
-                latest_signal = signal
+            candle_signals = engine.on_15m_close_all(bar)
+            if candle_signals:
+                latest_signals = candle_signals
             if engine.last_early_warning is not None:
                 latest_warning = engine.last_early_warning
     completed_15m = [b for b in bars15 if b.timestamp + MS_15M <= now_ms]
     if not completed_15m:
-        return None, None
+        return [], None
     latest_bar_timestamp = completed_15m[-1].timestamp
-    current_signal = (latest_signal if latest_signal is not None and
-                      latest_signal.timestamp == latest_bar_timestamp else None)
+    current_signals = (latest_signals if latest_signals and
+                       latest_signals[0].timestamp == latest_bar_timestamp else [])
     current_warning = (latest_warning if latest_warning is not None and
                        latest_warning.timestamp == latest_bar_timestamp else None)
-    return current_signal, current_warning
+    return current_signals, current_warning
 
 
 def _closed_trade_record(position, event_time: str, trade_events: list[dict]) -> dict:
@@ -146,7 +146,7 @@ class AutomaticScanner:
         self.on_trade_event = on_trade_event
         self.on_pending_event = on_pending_event
         self._last_demo_bar: dict[str, int] = {}
-        self._last_signal_bar: dict[str, int] = {}
+        self._last_signal_bar: dict[tuple[str, str], int] = {}
         self._last_early_warning_bar: dict[str, int] = {}
         self._selected: list[str] = []
 
@@ -371,14 +371,17 @@ class AutomaticScanner:
                 symbol_config = market_cache[market.symbol][3]
                 bars15 = _to_candles(self.market_data.fetch_ohlcv(market.symbol, "15m", 3520))
                 engine = OrderBlockStrategy(market.symbol, symbol_config)
-                signal, early_warning = _ordered_feed(engine, bars4, bars15)
+                candle_signals, early_warning = _ordered_feed(engine, bars4, bars15)
                 if (early_warning is not None and
                         self._last_early_warning_bar.get(early_warning.symbol) != early_warning.timestamp):
                     self._last_early_warning_bar[early_warning.symbol] = early_warning.timestamp
                     if self.on_early_warning:
                         self.on_early_warning(early_warning)
-                if signal is not None and self._last_signal_bar.get(signal.symbol) != signal.timestamp:
-                    self._last_signal_bar[signal.symbol] = signal.timestamp
+                for signal in candle_signals:
+                    signal_key = (signal.symbol, signal.method)
+                    if self._last_signal_bar.get(signal_key) == signal.timestamp:
+                        continue
+                    self._last_signal_bar[signal_key] = signal.timestamp
                     self._last_demo_bar[signal.symbol] = signal.timestamp
                     signals.append(signal)
                     if self.on_signal:
