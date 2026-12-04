@@ -104,7 +104,7 @@ async def gold_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             f"انس جهانی: {market.ounce_usd:,.2f} دلار" if market.ounce_usd else "انس جهانی: در دسترس نیست",
             "منبع: NerkhAra",
         ]
-        await _reply_temporary(update, context, "\\n".join(lines))
+        await _reply_temporary(update, context, "\n".join(lines))
     except Exception:
         logger.exception("Could not fetch on-demand 18K gold price.")
         await _reply_temporary(
@@ -263,9 +263,9 @@ async def radar_watchlist(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not items:
         await _reply_temporary(
             update, context,
-            "🔎 رادار اردربلاک خالی است.\\n"
-            "رادار هر ۱۵ دقیقه نمادهای دستی WEEX را بررسی می‌کند.\\n"
-            "شرایط: OB فعال با امتیاز حداقل ۷۰ و فاصله حداکثر ۰٫۷۵ ATR.\\n"
+            "🔎 رادار اردربلاک خالی است.\n"
+            "رادار هر ۱۵ دقیقه نمادهای دستی WEEX را بررسی می‌کند.\n"
+            "شرایط: OB فعال با امتیاز حداقل ۷۰ و فاصله حداکثر ۰٫۷۵ ATR.\n"
             "این فهرست هشدار نزدیکی است، نه سیگنال ورود.",
         )
         return
@@ -277,12 +277,12 @@ async def radar_watchlist(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     for item in items[:30]:
         direction = "🟢 صعودی" if item.get("side") == "BUY" else "🔴 نزولی"
         lines.append(
-            f"{item['symbol']} | {direction}\\n"
-            f"فاصله: {float(item['distance_atr']):.2f} ATR | امتیاز: {float(item['score']):.0f}/100\\n"
+            f"{item['symbol']} | {direction}\n"
+            f"فاصله: {float(item['distance_atr']):.2f} ATR | امتیاز: {float(item['score']):.0f}/100\n"
             f"قیمت: {format_price(float(item['price']))} | OB: {format_price(float(item['bottom']))} تا {format_price(float(item['top']))}"
         )
     lines += ["", "⚠️ این موارد سیگنال معاملاتی نیستند؛ منطق استراتژی و حساب دمو مستقل باقی می‌مانند."]
-    await _reply_temporary(update, context, "\\n".join(lines))
+    await _reply_temporary(update, context, "\n".join(lines))
 
 
 async def _add_symbol_requested(update: Update, context: ContextTypes.DEFAULT_TYPE, requested: str) -> None:
