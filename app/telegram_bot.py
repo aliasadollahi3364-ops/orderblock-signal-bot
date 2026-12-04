@@ -348,7 +348,7 @@ STRATEGY_BOOL_SETTINGS = {
     "use_confirm_strength": "قدرت کندل تأیید",
     "enable_trendline_signals": "ورود خط روند نزدیک اردربلاک",
     "use_sma200_trendline_filter": "فیلتر SMA200 خط روند",
-    "use_sma200_filter": "فیلتر SMA200 اردربلاک",
+    "use_sma200_filter": "فیلتر SMA200 برای OB و RSI",
     "enable_rsi_divergence": "نمایش واگرایی RSI (غیرفیلتر ورود)",
     "enable_rsi_engine": "فعال‌سازی موتور مستقل RSI + بولینگر",
     "use_ob_boundary_sl": "حدضرر مرز اردربلاک",
@@ -362,13 +362,14 @@ STRATEGY_NUMBER_SETTINGS = {
     "min_choch_body_atr": ("حداقل قدرت تغییر ساختار برحسب ATR", 0.0, 2.0),
     "min_confirm_body_atr": ("حداقل قدرت کندل تأیید برحسب ATR", 0.0, 2.0),
     "retest_atr": ("تلورانس پولبک به OB برحسب ATR", 0.0, 2.0),
-    "trendline_ob_distance_atr": ("حداکثر فاصله خط روند تا OB برحسب ATR", 0.0, 5.0),
-    "rsi_engine_length": ("طول RSI موتور مستقل", 2, 100),
+    "trendline_ob_distance_atr": ("حداکثر فاصله قیمت خط روند از OB برحسب ATR", 0.05, 3.0),
+    "atr_len": ("دوره ATR تایم‌فریم ۱۵ دقیقه", 1, 100),
+    "rsi_engine_length": ("طول RSI موتور مستقل", 1, 100),
     "rsi_smooth_length": ("طول هموارسازی RSI", 1, 100),
     "rsi_bb_length": ("طول خط میانی بولینگر RSI", 1, 100),
     "rsi_extreme_high": ("اشباع خرید شدید RSI", 60, 100),
     "rsi_extreme_low": ("اشباع فروش شدید RSI", 0, 40),
-    "rsi_ob_distance_atr": ("فاصله مجاز RSI تا OB برحسب ATR", 0.0, 5.0),
+    "rsi_ob_distance_atr": ("فاصله مجاز RSI تا OB برحسب ATR", 0.05, 3.0),
     "rsi_atr_multiplier": ("ضریب ATR حدضرر RSI", 0.1, 10.0),
 }
 STRATEGY_CHOICE_SETTINGS = {
@@ -396,7 +397,7 @@ def _strategy_settings_text() -> str:
         f"حدضرر RSI: ATR {cfg.atr_len} × {cfg.rsi_atr_multiplier:g}",
         "منطق RSI: ابتدا اشباع شدید؛ سپس کراس RSI هموارشده با خط میانی بولینگر",
         "مسیر OB: تغییر ساختار + پولبک به خود محدوده OB + کندل تأیید (اجباری)",
-        "مسیر خط روند: دو پیوت تأییدشده + خط نزدیک OB معتبر + شکست + تأیید در کندل بلافاصله بعدی",
+        "مسیر خط روند: سه پیوت تأییدشده + اعتبار تماس سوم + شکست + پولبک به خط + کندل تأیید",
         f"حداکثر فاصله خط روند تا OB: {cfg.trendline_ob_distance_atr:g} ATR",
         "شکار نقدینگی: عبور سایه از مرز OB و بسته‌شدن دوباره داخل محدوده؛ سپس تأیید کندل",
         f"قدرت CHoCH: {cfg.min_choch_body_atr:g} ATR",
@@ -442,8 +443,8 @@ async def strategy_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 raise ValueError(f"مقدار {key} باید بین {minimum} و {maximum} باشد.")
             integer_keys = {
                 "max_bars_since_touch", "trendline_pullback_max_wait", "min_ob_score",
-                "rsi_engine_length", "rsi_smooth_length", "rsi_signal_length",
-                "rsi_bb_length", "rsi_extreme_high", "rsi_extreme_low", "rsi_atr_length",
+                "atr_len", "rsi_engine_length", "rsi_smooth_length",
+                "rsi_bb_length", "rsi_extreme_high", "rsi_extreme_low",
             }
             if key in integer_keys:
                 if not value.is_integer():
