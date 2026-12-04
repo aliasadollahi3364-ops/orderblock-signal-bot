@@ -71,6 +71,13 @@ class RSIBollingerEngine:
             self.atr_value=(self.atr_value*(length-1)+true_range)/length
         return self.atr_value
 
+    def consume_candidate(self, side: str) -> None:
+        """Consume the armed extreme-zone setup only after the outer Pine filters pass."""
+        if side == "BUY":
+            self.wait_long = False
+        elif side == "SELL":
+            self.wait_short = False
+
     def on_candle(self,candle)->Optional[RSICandidate]:
         raw=self._update_rsi(candle.close)
         atr=self._update_atr(candle)
@@ -92,8 +99,6 @@ class RSIBollingerEngine:
         raw_short=self.cfg.enable_rsi_engine and was_waiting_short and not extreme_low and cross_down
         if extreme_low: self.wait_long,self.wait_short=True,False
         if extreme_high: self.wait_short,self.wait_long=True,False
-        if raw_long: self.wait_long=False
-        if raw_short: self.wait_short=False
         self.smooth_values.append(smooth); self.signal_values.append(signal); self.bb_values.append(bb_middle)
         if not (raw_long or raw_short) or atr is None or smooth is None: return None
         if raw_long:
