@@ -35,7 +35,7 @@ class StrategyConfig:
     trendline_ob_distance_atr:float=.75
     trendline_max_pivot_gap_bars:int=48
     trendline_max_pivot_age_bars:int=64
-    # Legacy persisted settings retained for backward compatibility; not used by the two-pivot entry path.
+    # Legacy persisted settings retained for backward compatibility; not used by the final three-touch trendline path.
     trendline_touch_tolerance_atr:float=.35; trendline_retest_atr:float=.15
     trendline_pullback_max_wait:int=12; trendline_ob_touch_tolerance_atr:float=.35
     require_trendline_pullback:bool=True
@@ -372,6 +372,7 @@ class OrderBlockStrategy:
                     trendline_short_stop=stop
 
         # OB route: score threshold -> initial touch -> CHoCH/BOS -> OB retest -> candle confirmation.
+        consumed_obs=[]
         ob_tol=atr*cfg.retest_atr
         base_signals=[]
         for ob in self.order_blocks:
