@@ -364,6 +364,7 @@ STRATEGY_NUMBER_SETTINGS = {
     "retest_atr": ("تلورانس پولبک به OB برحسب ATR", 0.0, 2.0),
     "trendline_ob_distance_atr": ("حداکثر فاصله قیمت خط روند از OB برحسب ATR", 0.05, 3.0),
     "atr_len": ("دوره ATR تایم‌فریم ۱۵ دقیقه", 1, 100),
+    "max_divergence_lines": ("حداکثر خطوط واگرایی روی نمودار", 1, 100),
     "rsi_engine_length": ("طول RSI موتور مستقل", 1, 100),
     "rsi_smooth_length": ("طول هموارسازی RSI", 1, 100),
     "rsi_bb_length": ("طول خط میانی بولینگر RSI", 1, 100),
@@ -390,6 +391,7 @@ def _strategy_settings_text() -> str:
         f"فاصله حدضرر ATR: {cfg.sl_buffer_atr:g}",
         f"حداکثر کندل از لمس OB: {cfg.max_bars_since_touch}",
         f"حداقل امتیاز اعتبار OB: {cfg.min_ob_score}/100",
+        f"حداکثر خطوط واگرایی روی نمودار: {cfg.max_divergence_lines}",
         f"موتور RSI + بولینگر: {'روشن' if cfg.enable_rsi_engine else 'خاموش'} | RSI {cfg.rsi_engine_length} | هموارسازی {cfg.rsi_smooth_mode}({cfg.rsi_smooth_length})",
         f"خط میانی بولینگر RSI: {cfg.rsi_bb_length}",
         f"اشباع شدید: خرید {cfg.rsi_extreme_high} / فروش {cfg.rsi_extreme_low}",
@@ -443,7 +445,7 @@ async def strategy_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 raise ValueError(f"مقدار {key} باید بین {minimum} و {maximum} باشد.")
             integer_keys = {
                 "max_bars_since_touch", "trendline_pullback_max_wait", "min_ob_score",
-                "atr_len", "rsi_engine_length", "rsi_smooth_length",
+                "atr_len", "max_divergence_lines", "rsi_engine_length", "rsi_smooth_length",
                 "rsi_bb_length", "rsi_extreme_high", "rsi_extreme_low",
             }
             if key in integer_keys:
