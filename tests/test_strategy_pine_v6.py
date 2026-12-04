@@ -80,19 +80,18 @@ def test_order_block_sweep_waits_for_a_later_confirmation_candle():
     assert ob.used is True
 
 
-def _seed_valid_three_touch_resistance(engine):
+def _seed_valid_two_pivot_resistance(engine):
     engine.candles15.append(bar(1, 104.0, 105.0, 103.0, 105.0))
     engine._last_15m_timestamp = 1
     engine._tr15.append(2.0)
     engine._atr15_value = 2.0
-    # The third high lies exactly on the descending line through the last two highs.
-    engine.third_ph15, engine.third_ph15_bar = 110.0, -2
+    # Two confirmed highs are sufficient to define descending resistance.
     engine.prev_ph15, engine.prev_ph15_bar = 108.0, -1
     engine.last_ph15, engine.last_ph15_bar = 106.0, 0
     engine.last_pl15 = 90.0
 
 
-def test_trendline_requires_three_touch_validation_then_retest_and_confirmation():
+def test_trendline_uses_two_confirmed_pivots_then_retest_and_confirmation():
     cfg = StrategyConfig(
         pivot15=3, atr_len=1, use_sma200_trendline_filter=False,
         use_sma200_filter=False, sl_buffer_atr=0.1,
@@ -102,7 +101,7 @@ def test_trendline_requires_three_touch_validation_then_retest_and_confirmation(
     engine = OrderBlockStrategy("BTC/USDT", cfg)
     # Trendline entries use the directional OB filter, not the 4H BOS trend filter.
     engine.trend4h = -1
-    _seed_valid_three_touch_resistance(engine)
+    _seed_valid_two_pivot_resistance(engine)
     zone = OrderBlock(1, 106.0, 105.0, 100, 85.0)
     engine.order_blocks.append(zone)
 
@@ -121,7 +120,7 @@ def test_trendline_requires_three_touch_validation_then_retest_and_confirmation(
     assert engine._long_pending is False
 
 
-def test_trendline_setup_waits_for_retest_and_expires_after_configured_window():
+def test_two_pivot_trendline_setup_waits_for_retest_and_expires_after_configured_window():
     cfg = StrategyConfig(
         pivot15=3, atr_len=1, use_sma200_trendline_filter=False,
         use_sma200_filter=False, use_trend_filter=False, sl_buffer_atr=0.1,
