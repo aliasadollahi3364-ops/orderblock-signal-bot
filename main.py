@@ -15,6 +15,7 @@ from app.demo import DemoAccount
 from app.fx_rate import format_price, rate_source_line
 from app.gold_signals import GoldSignalEngine, POLL_SECONDS, format_gold_signal, format_toman
 from app.market_data import WeexMarketData
+from app.order_block_radar import run_order_block_radar
 from app.scanner import AutomaticScanner, open_demo_from_signal
 from app.runtime import runtime
 from app.storage import SQLiteStore
@@ -425,6 +426,7 @@ async def main() -> None:
         server.serve(),
         run_telegram(settings.telegram_bot_token, settings.telegram_chat_id),
         run_crypto_scanner(settings),
+        run_order_block_radar(settings),
         run_gold_signal_scanner(settings),
     )
 
