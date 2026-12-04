@@ -43,7 +43,7 @@ class StrategyConfig:
     use_ob_boundary_sl:bool=True; use_trailing_stop:bool=False; trailing_atr_mult:float=1.5
     sma_length:int=200; use_sma200_filter:bool=True; min_tick:float=1e-8
     enable_rsi_divergence:bool=True; rsi_length:int=14
-    divergence_pivot_length:int=5; rsi_divergence_lookback:int=20
+    divergence_pivot_length:int=5; rsi_divergence_lookback:int=20; max_divergence_lines:int=30
     enable_rsi_engine:bool=True; rsi_engine_length:int=14
     rsi_smooth_mode:str="EMA"; rsi_smooth_length:int=5
     rsi_signal_mode:str="EMA"; rsi_signal_length:int=9; rsi_bb_length:int=20
@@ -57,7 +57,7 @@ class StrategyConfig:
         for key in ("pivot4","body_len","ob_search","max_stored_ob","ob_atr_len","ob_volume_length",
                     "pivot15","max_wait","atr_len","max_bars_since_touch","trendline_pullback_max_wait",
                     "trendline_max_pivot_gap_bars","trendline_max_pivot_age_bars",
-                    "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback",
+                    "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback","max_divergence_lines",
                     "rsi_engine_length","rsi_smooth_length","rsi_signal_length","rsi_bb_length","rsi_atr_length"):
             if getattr(self,key)<1: raise ValueError(f"{key} must be positive")
         if self.min_tick<=0: raise ValueError("min_tick must be positive")
@@ -91,6 +91,7 @@ class Signal:
     trend4h:int; sma200:Optional[float]; method:str="ORDER_BLOCK"
     risk_reward:float=2.5; volume_weighted_price:Optional[float]=None
     rsi_divergence:str="NONE"; rsi_value:Optional[float]=None; ob_score:Optional[float]=None
+    divergence_lines:tuple[tuple[int,float,int,float,str], ...]=()
     @property
     def risk_distance(self): return abs(self.entry-self.stop)
     @property
@@ -132,6 +133,8 @@ class OrderBlockStrategy:
         self._rsi_avg_gain=self._rsi_avg_loss=None; self._rsi_values=[]
         self._previous_rsi_pivot_low=self._previous_rsi_pivot_high=None
         self._previous_divergence_price_low=self._previous_divergence_price_high=None
+        self._previous_divergence_low_time=self._previous_divergence_high_time=None
+        self._divergence_lines=[]
         self._bullish_divergence_bar=self._bearish_divergence_bar=None
         self.rsi_engine=RSIBollingerEngine(self.cfg)
 
@@ -219,12 +222,34 @@ class OrderBlockStrategy:
         value=self._rsi_values[c]
         if self._pivot_low(bars,c,n,n):
             price=bars[c].low
-            if self._previous_divergence_price_low is not None and self._previous_rsi_pivot_low is not None and price<self._previous_divergence_price_low and value>self._previous_rsi_pivot_low:self._bullish_divergence_bar=idx
+            is_bullish=(self._previous_divergence_price_low is not None and
+                        self._previous_rsi_pivot_low is not None and
+                        price<self._previous_divergence_price_low and
+                        value>self._previous_rsi_pivot_low)
+            if is_bullish:
+                self._bullish_divergence_bar=idx
+                if self._previous_divergence_low_time is not None:
+                    self._divergence_lines.append((
+                        self._previous_divergence_low_time,self._previous_divergence_price_low,
+                        bars[c].timestamp,price,"BULLISH"))
             self._previous_divergence_price_low,self._previous_rsi_pivot_low=price,value
+            self._previous_divergence_low_time=bars[c].timestamp
         if self._pivot_high(bars,c,n,n):
             price=bars[c].high
-            if self._previous_divergence_price_high is not None and self._previous_rsi_pivot_high is not None and price>self._previous_divergence_price_high and value<self._previous_rsi_pivot_high:self._bearish_divergence_bar=idx
+            is_bearish=(self._previous_divergence_price_high is not None and
+                        self._previous_rsi_pivot_high is not None and
+                        price>self._previous_divergence_price_high and
+                        value<self._previous_rsi_pivot_high)
+            if is_bearish:
+                self._bearish_divergence_bar=idx
+                if self._previous_divergence_high_time is not None:
+                    self._divergence_lines.append((
+                        self._previous_divergence_high_time,self._previous_divergence_price_high,
+                        bars[c].timestamp,price,"BEARISH"))
             self._previous_divergence_price_high,self._previous_rsi_pivot_high=price,value
+            self._previous_divergence_high_time=bars[c].timestamp
+        if len(self._divergence_lines)>self.cfg.max_divergence_lines:
+            del self._divergence_lines[:-self.cfg.max_divergence_lines]
 
     def _rsi_context(self,side,idx):
         if not self.cfg.enable_rsi_divergence:return "DISABLED",self._rsi_values[idx] if idx<len(self._rsi_values) else None
@@ -240,7 +265,7 @@ class OrderBlockStrategy:
         rr=self.cfg.risk_reward if risk_reward is None else risk_reward
         return Signal(self.symbol,side,candle.timestamp,entry,stop,atr,
             ob.origin_time if ob else None,ob.top if ob else None,ob.bottom if ob else None,
-            self.trend4h,self.sma200_4h,method,rr,None,state,rsi,ob.score if ob else None)
+            self.trend4h,self.sma200_4h,method,rr,None,state,rsi,ob.score if ob else None,tuple(self._divergence_lines))
 
     def on_15m_close(self,candle:Candle)->Optional[Signal]:
         """Backward-compatible single-signal interface."""
