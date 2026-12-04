@@ -10,7 +10,8 @@ from PIL import Image, ImageDraw
 def make_signal_chart(rows, symbol: str, side: str, entry: float, stop: float,
                       tp1: float, tp2: float, tp3: float,
                       entry2: float | None = None, tp1_2: float | None = None,
-                      tp2_2: float | None = None, tp3_2: float | None = None) -> BytesIO:
+                      tp2_2: float | None = None, tp3_2: float | None = None,
+                      divergence_lines: tuple = ()) -> BytesIO:
     bars = [r for r in rows if len(r) >= 5 and float(r[2]) > 0 and float(r[3]) > 0]
     bars = bars[-70:]
     if not bars:
@@ -21,6 +22,9 @@ def make_signal_chart(rows, symbol: str, side: str, entry: float, stop: float,
     draw = ImageDraw.Draw(image)
     prices = [float(r[i]) for r in bars for i in (2, 3)] + [entry, stop, tp1, tp2, tp3]
     prices.extend(value for value in (entry2, tp1_2, tp2_2, tp3_2) if value is not None)
+    for line in divergence_lines:
+        if len(line) >= 5:
+            prices.extend((float(line[1]), float(line[3])))
     lo, hi = min(prices), max(prices)
     pad = max((hi - lo) * 0.08, abs(hi) * 0.0005)
     lo, hi = lo - pad, hi + pad
@@ -60,6 +64,17 @@ def make_signal_chart(rows, symbol: str, side: str, entry: float, stop: float,
                 ("L2 TP2", second_targets[1], "#80cbc4"),
                 ("L2 TP3", second_targets[2], "#80cbc4"),
             ])
+    timestamp_x = {int(row[0]): int(left + (i + 0.5) * step) for i, row in enumerate(bars)}
+    for line in divergence_lines:
+        if len(line) < 5:
+            continue
+        start_time, start_price, end_time, end_price, direction = line[:5]
+        if int(start_time) not in timestamp_x or int(end_time) not in timestamp_x:
+            continue
+        line_color = "#26c281" if direction == "BULLISH" else "#e040fb"
+        draw.line((timestamp_x[int(start_time)], y(float(start_price)),
+                   timestamp_x[int(end_time)], y(float(end_price))),
+                  fill=line_color, width=3)
     for label, price, color in levels:
         yy = y(price)
         draw.line((left, yy, right, yy), fill=color, width=2)
