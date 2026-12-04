@@ -84,7 +84,7 @@ async def run_order_block_radar(settings, market_data=None) -> None:
                 previous = set(runtime.radar_watchlist)
                 current = await asyncio.to_thread(
                     build_radar_snapshot, market_data, symbols,
-                    int(getattr(runtime.strategy_config, "min_ob_score", RADAR_MIN_OB_SCORE)),
+                    RADAR_MIN_OB_SCORE,
                 )
                 runtime.radar_watchlist = current
                 added = sorted(set(current) - previous)
