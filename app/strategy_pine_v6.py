@@ -431,29 +431,24 @@ class OrderBlockStrategy:
         rsi_signal=None
         if rsi_candidate is not None:
             direction=1 if rsi_candidate.side=="BUY" else -1
-            matching_ob=None
-            if cfg.rsi_require_ob:
-                candidates=[]
-                allowed_gap=atr*cfg.rsi_ob_distance_atr
-                for zone in self.order_blocks:
-                    if not zone.active or zone.direction!=direction or zone.score<cfg.min_ob_score:
-                        continue
-                    if cfg.rsi_require_trend_alignment and self.trend4h!=direction:
-                        continue
-                    gap=max(zone.bottom-candle.close,candle.close-zone.top,0.0)
-                    if gap<=allowed_gap:
-                        candidates.append((gap,zone))
-                if candidates:
-                    matching_ob=min(candidates,key=lambda item:item[0])[1]
-            ob_allowed=(not cfg.rsi_require_ob or matching_ob is not None)
+            candidates=[]
+            allowed_gap=atr*cfg.rsi_ob_distance_atr
+            for zone in self.order_blocks:
+                if not zone.active or zone.direction!=direction or zone.score<cfg.min_ob_score:
+                    continue
+                gap=max(zone.bottom-candle.close,candle.close-zone.top,0.0)
+                if gap<=allowed_gap:
+                    candidates.append((gap,zone))
+            matching_ob=min(candidates,key=lambda item:item[0])[1] if candidates else None
+            # The final Pine requires a same-direction active quality OB and SMA200.
             sma_allowed=(not cfg.use_sma200_filter or
                          (sma is not None and (candle.close>sma if direction==1 else candle.close<sma)))
             stop=rsi_candidate.stop
             valid_stop=(stop<candle.close if direction==1 else stop>candle.close)
-            if ob_allowed and sma_allowed and valid_stop and abs(candle.close-stop)>=cfg.min_tick:
+            if matching_ob is not None and sma_allowed and valid_stop and abs(candle.close-stop)>=cfg.min_tick:
                 rsi_signal=self._signal(
                     rsi_candidate.side,candle,atr,stop,"RSI_BOLLINGER",idx,
-                    risk_reward=cfg.rsi_risk_reward,rsi_value=rsi_candidate.rsi)
+                    risk_reward=cfg.risk_reward,rsi_value=rsi_candidate.rsi)
                 self.rsi_engine.consume_candidate(rsi_candidate.side)
 
         # Pine priority: the OB route wins; otherwise trendline; otherwise RSI.
