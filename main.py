@@ -106,6 +106,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
             tp3 = position.tp3 if position is not None else entry + direction * risk_distance * signal.risk_reward
             chart = make_signal_chart(
                 rows, signal.symbol, signal.side, entry, stop, tp1, tp2, tp3,
+                divergence_lines=signal.divergence_lines,
             )
             entry_time = datetime.fromtimestamp(
                 (signal.timestamp + 15 * 60 * 1000) / 1000, timezone.utc

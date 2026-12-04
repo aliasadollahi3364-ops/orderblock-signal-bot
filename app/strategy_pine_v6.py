@@ -35,7 +35,7 @@ class StrategyConfig:
     trendline_ob_distance_atr:float=.75
     trendline_max_pivot_gap_bars:int=48
     trendline_max_pivot_age_bars:int=64
-    # Legacy persisted settings retained for backward compatibility; not used by the two-pivot entry path.
+    # Legacy persisted settings retained for backward compatibility; not used by the final three-touch trendline path.
     trendline_touch_tolerance_atr:float=.35; trendline_retest_atr:float=.15
     trendline_pullback_max_wait:int=12; trendline_ob_touch_tolerance_atr:float=.35
     require_trendline_pullback:bool=True
@@ -43,21 +43,21 @@ class StrategyConfig:
     use_ob_boundary_sl:bool=True; use_trailing_stop:bool=False; trailing_atr_mult:float=1.5
     sma_length:int=200; use_sma200_filter:bool=True; min_tick:float=1e-8
     enable_rsi_divergence:bool=True; rsi_length:int=14
-    divergence_pivot_length:int=5; rsi_divergence_lookback:int=20
+    divergence_pivot_length:int=5; rsi_divergence_lookback:int=20; max_divergence_lines:int=30
     enable_rsi_engine:bool=True; rsi_engine_length:int=14
     rsi_smooth_mode:str="EMA"; rsi_smooth_length:int=5
     rsi_signal_mode:str="EMA"; rsi_signal_length:int=9; rsi_bb_length:int=20
     rsi_extreme_high:int=69; rsi_extreme_low:int=23
-    rsi_require_ob:bool=True; rsi_ob_distance_atr:float=.50
-    rsi_require_trend_alignment:bool=True
-    rsi_sl_mode:str="ATR"; rsi_atr_length:int=14
+    rsi_require_ob:bool=True; rsi_ob_distance_atr:float=.75
+    rsi_require_trend_alignment:bool=False
+    rsi_sl_mode:str="ATR"; rsi_atr_length:int=7
     rsi_atr_multiplier:float=1.5; rsi_fixed_sl_percent:float=.50
-    rsi_risk_reward:float=5.0
+    rsi_risk_reward:float=2.5
     def __post_init__(self):
         for key in ("pivot4","body_len","ob_search","max_stored_ob","ob_atr_len","ob_volume_length",
                     "pivot15","max_wait","atr_len","max_bars_since_touch","trendline_pullback_max_wait",
                     "trendline_max_pivot_gap_bars","trendline_max_pivot_age_bars",
-                    "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback",
+                    "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback","max_divergence_lines",
                     "rsi_engine_length","rsi_smooth_length","rsi_signal_length","rsi_bb_length","rsi_atr_length"):
             if getattr(self,key)<1: raise ValueError(f"{key} must be positive")
         if self.min_tick<=0: raise ValueError("min_tick must be positive")
@@ -91,6 +91,7 @@ class Signal:
     trend4h:int; sma200:Optional[float]; method:str="ORDER_BLOCK"
     risk_reward:float=2.5; volume_weighted_price:Optional[float]=None
     rsi_divergence:str="NONE"; rsi_value:Optional[float]=None; ob_score:Optional[float]=None
+    divergence_lines:tuple[tuple[int,float,int,float,str], ...]=()
     @property
     def risk_distance(self): return abs(self.entry-self.stop)
     @property
@@ -114,7 +115,9 @@ class OrderBlockStrategy:
         self.order_blocks:list[OrderBlock]=[]; self.trend4h=0
         self.last_ph4=self.last_pl4=None
         self.last_ph15=self.last_pl15=self.prev_ph15=self.prev_pl15=None
+        self.third_ph15=self.third_pl15=None
         self.last_ph15_bar=self.last_pl15_bar=self.prev_ph15_bar=self.prev_pl15_bar=None
+        self.third_ph15_bar=self.third_pl15_bar=None
         self._last_4h_timestamp=self._last_15m_timestamp=None
         self._tr4=[]; self._tr15=[]; self._atr4_value=self._atr15_value=None
         self._body4:Deque[float]=deque(maxlen=self.cfg.body_len)
@@ -130,6 +133,8 @@ class OrderBlockStrategy:
         self._rsi_avg_gain=self._rsi_avg_loss=None; self._rsi_values=[]
         self._previous_rsi_pivot_low=self._previous_rsi_pivot_high=None
         self._previous_divergence_price_low=self._previous_divergence_price_high=None
+        self._previous_divergence_low_time=self._previous_divergence_high_time=None
+        self._divergence_lines=[]
         self._bullish_divergence_bar=self._bearish_divergence_bar=None
         self.rsi_engine=RSIBollingerEngine(self.cfg)
 
@@ -217,12 +222,34 @@ class OrderBlockStrategy:
         value=self._rsi_values[c]
         if self._pivot_low(bars,c,n,n):
             price=bars[c].low
-            if self._previous_divergence_price_low is not None and self._previous_rsi_pivot_low is not None and price<self._previous_divergence_price_low and value>self._previous_rsi_pivot_low:self._bullish_divergence_bar=idx
+            is_bullish=(self._previous_divergence_price_low is not None and
+                        self._previous_rsi_pivot_low is not None and
+                        price<self._previous_divergence_price_low and
+                        value>self._previous_rsi_pivot_low)
+            if is_bullish:
+                self._bullish_divergence_bar=idx
+                if self._previous_divergence_low_time is not None:
+                    self._divergence_lines.append((
+                        self._previous_divergence_low_time,self._previous_divergence_price_low,
+                        bars[c].timestamp,price,"BULLISH"))
             self._previous_divergence_price_low,self._previous_rsi_pivot_low=price,value
+            self._previous_divergence_low_time=bars[c].timestamp
         if self._pivot_high(bars,c,n,n):
             price=bars[c].high
-            if self._previous_divergence_price_high is not None and self._previous_rsi_pivot_high is not None and price>self._previous_divergence_price_high and value<self._previous_rsi_pivot_high:self._bearish_divergence_bar=idx
+            is_bearish=(self._previous_divergence_price_high is not None and
+                        self._previous_rsi_pivot_high is not None and
+                        price>self._previous_divergence_price_high and
+                        value<self._previous_rsi_pivot_high)
+            if is_bearish:
+                self._bearish_divergence_bar=idx
+                if self._previous_divergence_high_time is not None:
+                    self._divergence_lines.append((
+                        self._previous_divergence_high_time,self._previous_divergence_price_high,
+                        bars[c].timestamp,price,"BEARISH"))
             self._previous_divergence_price_high,self._previous_rsi_pivot_high=price,value
+            self._previous_divergence_high_time=bars[c].timestamp
+        if len(self._divergence_lines)>self.cfg.max_divergence_lines:
+            del self._divergence_lines[:-self.cfg.max_divergence_lines]
 
     def _rsi_context(self,side,idx):
         if not self.cfg.enable_rsi_divergence:return "DISABLED",self._rsi_values[idx] if idx<len(self._rsi_values) else None
@@ -238,7 +265,7 @@ class OrderBlockStrategy:
         rr=self.cfg.risk_reward if risk_reward is None else risk_reward
         return Signal(self.symbol,side,candle.timestamp,entry,stop,atr,
             ob.origin_time if ob else None,ob.top if ob else None,ob.bottom if ob else None,
-            self.trend4h,self.sma200_4h,method,rr,None,state,rsi,ob.score if ob else None)
+            self.trend4h,self.sma200_4h,method,rr,None,state,rsi,ob.score if ob else None,tuple(self._divergence_lines))
 
     def on_15m_close(self,candle:Candle)->Optional[Signal]:
         """Backward-compatible single-signal interface."""
@@ -260,124 +287,117 @@ class OrderBlockStrategy:
         c=idx-self.cfg.pivot15
         if c>=0:
             if self._pivot_high(bars,c,self.cfg.pivot15,self.cfg.pivot15):
+                self.third_ph15,self.third_ph15_bar=self.prev_ph15,self.prev_ph15_bar
                 self.prev_ph15,self.prev_ph15_bar=self.last_ph15,self.last_ph15_bar
                 self.last_ph15,self.last_ph15_bar=bars[c].high,c
             if self._pivot_low(bars,c,self.cfg.pivot15,self.cfg.pivot15):
+                self.third_pl15,self.third_pl15_bar=self.prev_pl15,self.prev_pl15_bar
                 self.prev_pl15,self.prev_pl15_bar=self.last_pl15,self.last_pl15_bar
                 self.last_pl15,self.last_pl15_bar=bars[c].low,c
         self._last_15m_timestamp=candle.timestamp
         if atr is None or atr<=0:return None
         cfg=self.cfg;sma=self.sma200_4h
-        # Trendline validity: exactly two confirmed pivots with the correct slope.
+        # Trendline logic ported from the final Pine: 3 confirmed pivots,
+        # third-touch validation, confirmed break, then a later retest + confirmation.
         r_now=r_prev=s_now=s_prev=None
-        r_valid=(self.prev_ph15 is not None and self.last_ph15 is not None and
+        r_valid=(self.third_ph15 is not None and self.prev_ph15 is not None and
+                 self.last_ph15 is not None and self.third_ph15_bar is not None and
                  self.prev_ph15_bar is not None and self.last_ph15_bar is not None and
-                 self.last_ph15_bar>self.prev_ph15_bar and
-                 self.last_ph15_bar-self.prev_ph15_bar<=cfg.trendline_max_pivot_gap_bars and
-                 idx-self.last_ph15_bar<=cfg.trendline_max_pivot_age_bars and
-                 self.last_ph15<self.prev_ph15)
+                 self.last_ph15_bar>self.prev_ph15_bar and self.last_ph15<self.prev_ph15)
         if r_valid:
             slope=(self.last_ph15-self.prev_ph15)/(self.last_ph15_bar-self.prev_ph15_bar)
-            r_valid=slope<0
+            expected=self.prev_ph15+slope*(self.third_ph15_bar-self.prev_ph15_bar)
+            r_valid=slope<0 and abs(self.third_ph15-expected)<=atr*cfg.trendline_touch_tolerance_atr
             if r_valid:
                 r_now=self._line_value(self.prev_ph15,self.prev_ph15_bar,self.last_ph15,self.last_ph15_bar,idx)
                 r_prev=self._line_value(self.prev_ph15,self.prev_ph15_bar,self.last_ph15,self.last_ph15_bar,idx-1)
-        s_valid=(self.prev_pl15 is not None and self.last_pl15 is not None and
+
+        s_valid=(self.third_pl15 is not None and self.prev_pl15 is not None and
+                 self.last_pl15 is not None and self.third_pl15_bar is not None and
                  self.prev_pl15_bar is not None and self.last_pl15_bar is not None and
-                 self.last_pl15_bar>self.prev_pl15_bar and
-                 self.last_pl15_bar-self.prev_pl15_bar<=cfg.trendline_max_pivot_gap_bars and
-                 idx-self.last_pl15_bar<=cfg.trendline_max_pivot_age_bars and
-                 self.last_pl15>self.prev_pl15)
+                 self.last_pl15_bar>self.prev_pl15_bar and self.last_pl15>self.prev_pl15)
         if s_valid:
             slope=(self.last_pl15-self.prev_pl15)/(self.last_pl15_bar-self.prev_pl15_bar)
-            s_valid=slope>0
+            expected=self.prev_pl15+slope*(self.third_pl15_bar-self.prev_pl15_bar)
+            s_valid=slope>0 and abs(self.third_pl15-expected)<=atr*cfg.trendline_touch_tolerance_atr
             if s_valid:
                 s_now=self._line_value(self.prev_pl15,self.prev_pl15_bar,self.last_pl15,self.last_pl15_bar,idx)
                 s_prev=self._line_value(self.prev_pl15,self.prev_pl15_bar,self.last_pl15,self.last_pl15_bar,idx-1)
 
-        # A trendline is eligible only when it is within the configured ATR distance
-        # of an active, unused, directional, sufficiently-scored 4H order block.
-        consumed_obs=[]
-        def nearby_ob(direction, level, entry_price=None, required_zone=None):
+        def nearby_ob(direction, price):
             candidates=[]
             for zone in self.order_blocks:
-                if not zone.active or zone.used or zone.direction!=direction or zone.score<cfg.min_ob_score:
+                if not zone.active or zone.direction!=direction or zone.score<cfg.min_ob_score:
                     continue
-                if required_zone is not None and zone is not required_zone:
-                    continue
-                gap=max(zone.bottom-level, level-zone.top, 0.0)
-                if gap>atr*cfg.trendline_ob_distance_atr:
-                    continue
-                if entry_price is not None:
-                    entry_gap=max(zone.bottom-entry_price, entry_price-zone.top, 0.0)
-                    if entry_gap>atr*cfg.trendline_ob_distance_atr:
-                        continue
-                candidates.append((gap,zone))
+                gap=max(zone.bottom-price,price-zone.top,0.0)
+                if gap<=atr*cfg.trendline_ob_distance_atr:
+                    candidates.append((gap,zone))
             return min(candidates,key=lambda item:item[0])[1] if candidates else None
 
         break_up=(cfg.enable_trendline_signals and r_valid and r_now is not None and
                   r_prev is not None and candle.close>r_now and prev_close is not None and
-                  prev_close<=r_prev)
+                  prev_close<=r_prev and nearby_ob(1,candle.close) is not None)
         break_down=(cfg.enable_trendline_signals and s_valid and s_now is not None and
                     s_prev is not None and candle.close<s_now and prev_close is not None and
-                    prev_close>=s_prev)
+                    prev_close>=s_prev and nearby_ob(-1,candle.close) is not None)
 
-        # Record a confirmed break, but never enter on that same candle.
-        # Only the immediately following 15m candle may confirm the entry.
-        if not self._long_pending and not self._short_pending:
-            if break_up:
-                zone=nearby_ob(1,r_now)
-                if zone is not None:
-                    self._long_pending=True
-                    self._long_level,self._long_break_bar,self._long_ob=r_now,idx,zone
-                    self._long_sl=self.last_pl15-atr*cfg.sl_buffer_atr if self.last_pl15 is not None else None
-                    self._short_pending,self._short_level,self._short_break_bar,self._short_sl,self._short_ob=False,None,None,None,None
-            elif break_down:
-                zone=nearby_ob(-1,s_now)
-                if zone is not None:
-                    self._short_pending=True
-                    self._short_level,self._short_break_bar,self._short_ob=s_now,idx,zone
-                    self._short_sl=self.last_ph15+atr*cfg.sl_buffer_atr if self.last_ph15 is not None else None
-                    self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
+        # A break only arms a setup. Entry is not allowed until a later candle
+        # retests the broken line and closes in the breakout direction.
+        if break_up:
+            self._long_pending=True
+            self._long_level,self._long_break_bar=r_now,idx
+            self._long_sl=self.last_pl15-atr*cfg.sl_buffer_atr if self.last_pl15 is not None else None
+            self._long_ob=nearby_ob(1,candle.close)
+            self._short_pending,self._short_level,self._short_break_bar,self._short_sl,self._short_ob=False,None,None,None,None
+        if break_down:
+            self._short_pending=True
+            self._short_level,self._short_break_bar=s_now,idx
+            self._short_sl=self.last_ph15+atr*cfg.sl_buffer_atr if self.last_ph15 is not None else None
+            self._short_ob=nearby_ob(-1,candle.close)
+            self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
 
         trendline_long_signal=False
         trendline_short_signal=False
         trendline_long_zone=trendline_short_zone=None
         trendline_long_stop=trendline_short_stop=None
+        tolerance=atr*cfg.trendline_retest_atr
 
         if self._long_pending and self._long_break_bar is not None:
-            if idx==self._long_break_bar+1:
-                zone=nearby_ob(1,self._long_level,entry_price=candle.close,required_zone=self._long_ob)
-                stop=self._long_sl
-                confirmed=candle.close>self._long_level
-                strong=(not cfg.use_confirm_strength or candle.close-candle.open>=atr*cfg.min_confirm_body_atr)
+            expired=idx-self._long_break_bar>cfg.trendline_pullback_max_wait
+            invalidated=self._long_level is not None and candle.close<self._long_level-tolerance
+            if expired or invalidated:
+                self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
+            elif idx>self._long_break_bar:
+                retest=(candle.low<=self._long_level+tolerance and candle.high>=self._long_level-tolerance)
+                confirmed=retest and candle.close>candle.open and candle.close>self._long_level
+                zone=nearby_ob(1,candle.close)
                 sma_allowed=(not cfg.use_sma200_trendline_filter or (sma is not None and candle.close>sma))
+                stop=self._long_sl
                 stop_valid=stop is not None and stop<candle.close and candle.close-stop>=cfg.min_tick
-                if zone is not None and confirmed and strong and sma_allowed and stop_valid:
+                if confirmed and zone is not None and sma_allowed and stop_valid:
                     trendline_long_signal=True
                     trendline_long_zone=zone
                     trendline_long_stop=stop
-                self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
-            elif idx>self._long_break_bar+1:
-                self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
 
         if self._short_pending and self._short_break_bar is not None:
-            if idx==self._short_break_bar+1:
-                zone=nearby_ob(-1,self._short_level,entry_price=candle.close,required_zone=self._short_ob)
-                stop=self._short_sl
-                confirmed=candle.close<self._short_level
-                strong=(not cfg.use_confirm_strength or candle.open-candle.close>=atr*cfg.min_confirm_body_atr)
+            expired=idx-self._short_break_bar>cfg.trendline_pullback_max_wait
+            invalidated=self._short_level is not None and candle.close>self._short_level+tolerance
+            if expired or invalidated:
+                self._short_pending,self._short_level,self._short_break_bar,self._short_sl,self._short_ob=False,None,None,None,None
+            elif idx>self._short_break_bar:
+                retest=(candle.high>=self._short_level-tolerance and candle.low<=self._short_level+tolerance)
+                confirmed=retest and candle.close<candle.open and candle.close<self._short_level
+                zone=nearby_ob(-1,candle.close)
                 sma_allowed=(not cfg.use_sma200_trendline_filter or (sma is not None and candle.close<sma))
+                stop=self._short_sl
                 stop_valid=stop is not None and stop>candle.close and stop-candle.close>=cfg.min_tick
-                if zone is not None and confirmed and strong and sma_allowed and stop_valid:
+                if confirmed and zone is not None and sma_allowed and stop_valid:
                     trendline_short_signal=True
                     trendline_short_zone=zone
                     trendline_short_stop=stop
-                self._short_pending,self._short_level,self._short_break_bar,self._short_sl,self._short_ob=False,None,None,None,None
-            elif idx>self._short_break_bar+1:
-                self._short_pending,self._short_level,self._short_break_bar,self._short_sl,self._short_ob=False,None,None,None,None
 
         # OB route: score threshold -> initial touch -> CHoCH/BOS -> OB retest -> candle confirmation.
+        consumed_obs=[]
         ob_tol=atr*cfg.retest_atr
         base_signals=[]
         for ob in self.order_blocks:
@@ -420,6 +440,7 @@ class OrderBlockStrategy:
                     if not any(item.method==method for item in base_signals):
                         base_signals.append(self._signal("BUY",candle,atr,stop,method,idx,ob))
                         consumed_obs.append(ob)
+                        break
             if d==-1 and (bear_normal or bear_sweep) and bear_power and self.last_ph15 is not None:
                 ref=max(self.last_ph15,top,ob.sweep_extreme) if ob.sweep_extreme is not None else (max(self.last_ph15,top) if cfg.use_ob_boundary_sl else self.last_ph15)
                 stop=ref+atr*cfg.sl_buffer_atr
@@ -428,44 +449,46 @@ class OrderBlockStrategy:
                     if not any(item.method==method for item in base_signals):
                         base_signals.append(self._signal("SELL",candle,atr,stop,method,idx,ob))
                         consumed_obs.append(ob)
+                        break
 
-        # Collect each engine independently; one engine never suppresses another.
-        signals=list(base_signals)
-        if trendline_long_signal and trendline_long_zone is not None and trendline_long_stop is not None:
-            signals.append(self._signal("BUY",candle,atr,trendline_long_stop,"TRENDLINE",idx,trendline_long_zone))
-            consumed_obs.append(trendline_long_zone)
-        if trendline_short_signal and trendline_short_zone is not None and trendline_short_stop is not None:
-            signals.append(self._signal("SELL",candle,atr,trendline_short_stop,"TRENDLINE",idx,trendline_short_zone))
-            consumed_obs.append(trendline_short_zone)
-
-        # Independent RSI + Bollinger route; its OB gate is evaluated on the same candle snapshot.
+        # RSI gate mirrors Pine: active directional quality OB within 0.75 ATR
+        # and the same confirmed 4H SMA200 filter. A valid RSI trigger is consumed
+        # even when a higher-priority OB/trendline signal wins this candle.
         rsi_signal=None
         if rsi_candidate is not None:
             direction=1 if rsi_candidate.side=="BUY" else -1
-            matching_ob=None
-            if cfg.rsi_require_ob:
-                candidates=[]
-                allowed_gap=atr*cfg.rsi_ob_distance_atr
-                if allowed_gap is not None:
-                    for zone in self.order_blocks:
-                        if not zone.active or zone.used or zone.direction!=direction or zone.score<cfg.min_ob_score:
-                            continue
-                        if cfg.rsi_require_trend_alignment and self.trend4h!=direction:
-                            continue
-                        gap=max(zone.bottom-candle.close,candle.close-zone.top,0.0)
-                        if gap<=allowed_gap:candidates.append((gap,zone))
-                if candidates:matching_ob=min(candidates,key=lambda item:item[0])[1]
-            if not cfg.rsi_require_ob or matching_ob is not None:
-                stop=rsi_candidate.stop
-                valid_stop=(stop<candle.close if direction==1 else stop>candle.close)
-                if valid_stop and abs(candle.close-stop)>=cfg.min_tick:
-                    rsi_signal=self._signal(
-                        rsi_candidate.side,candle,atr,stop,"RSI_BOLLINGER",idx,matching_ob,
-                        risk_reward=cfg.rsi_risk_reward,rsi_value=rsi_candidate.rsi)
-        if rsi_signal is not None:
+            candidates=[]
+            allowed_gap=atr*cfg.rsi_ob_distance_atr
+            for zone in self.order_blocks:
+                if not zone.active or zone.direction!=direction or zone.score<cfg.min_ob_score:
+                    continue
+                gap=max(zone.bottom-candle.close,candle.close-zone.top,0.0)
+                if gap<=allowed_gap:
+                    candidates.append((gap,zone))
+            matching_ob=min(candidates,key=lambda item:item[0])[1] if candidates else None
+            # The final Pine requires a same-direction active quality OB and SMA200.
+            sma_allowed=(not cfg.use_sma200_filter or
+                         (sma is not None and (candle.close>sma if direction==1 else candle.close<sma)))
+            stop=rsi_candidate.stop
+            valid_stop=(stop<candle.close if direction==1 else stop>candle.close)
+            if matching_ob is not None and sma_allowed and valid_stop and abs(candle.close-stop)>=cfg.min_tick:
+                rsi_signal=self._signal(
+                    rsi_candidate.side,candle,atr,stop,"RSI_BOLLINGER",idx,
+                    risk_reward=cfg.risk_reward,rsi_value=rsi_candidate.rsi)
+                self.rsi_engine.consume_candidate(rsi_candidate.side)
+
+        # Pine priority: the OB route wins; otherwise trendline; otherwise RSI.
+        signals=list(base_signals)
+        if not signals and trendline_long_signal and trendline_long_stop is not None:
+            signals.append(self._signal("BUY",candle,atr,trendline_long_stop,"TRENDLINE",idx))
+            self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
+        elif not signals and trendline_short_signal and trendline_short_stop is not None:
+            signals.append(self._signal("SELL",candle,atr,trendline_short_stop,"TRENDLINE",idx))
+            self._short_pending,self._short_level,self._short_break_bar,self._short_sl,self._short_ob=False,None,None,None,None
+        if not signals and rsi_signal is not None:
             signals.append(rsi_signal)
 
-        # Mark consumed OBs after all engines have evaluated this candle.
+        # Only an OB-route entry consumes its order block.
         for zone in consumed_obs:
             zone.used=True
         return signals

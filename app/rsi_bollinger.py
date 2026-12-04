@@ -65,11 +65,18 @@ class RSIBollingerEngine:
         previous=self.previous_atr_close
         true_range=candle.high-candle.low if previous is None else max(candle.high-candle.low,abs(candle.high-previous),abs(candle.low-previous))
         self.previous_atr_close=candle.close; self.tr_values.append(true_range)
-        length=self.cfg.rsi_atr_length
+        length=self.cfg.atr_len
         if len(self.tr_values)==length: self.atr_value=sum(self.tr_values)/length
         elif len(self.tr_values)>length and self.atr_value is not None:
             self.atr_value=(self.atr_value*(length-1)+true_range)/length
         return self.atr_value
+
+    def consume_candidate(self, side: str) -> None:
+        """Consume the armed extreme-zone setup only after the outer Pine filters pass."""
+        if side == "BUY":
+            self.wait_long = False
+        elif side == "SELL":
+            self.wait_short = False
 
     def on_candle(self,candle)->Optional[RSICandidate]:
         raw=self._update_rsi(candle.close)
@@ -92,16 +99,10 @@ class RSIBollingerEngine:
         raw_short=self.cfg.enable_rsi_engine and was_waiting_short and not extreme_low and cross_down
         if extreme_low: self.wait_long,self.wait_short=True,False
         if extreme_high: self.wait_short,self.wait_long=True,False
-        if raw_long: self.wait_long=False
-        if raw_short: self.wait_short=False
         self.smooth_values.append(smooth); self.signal_values.append(signal); self.bb_values.append(bb_middle)
         if not (raw_long or raw_short) or atr is None or smooth is None: return None
         if raw_long:
-            if self.cfg.rsi_sl_mode=="SIGNAL_CANDLE": stop=candle.low
-            elif self.cfg.rsi_sl_mode=="ATR": stop=candle.close-atr*self.cfg.rsi_atr_multiplier
-            else: stop=candle.close*(1.0-self.cfg.rsi_fixed_sl_percent/100.0)
+            stop=candle.close-atr*self.cfg.rsi_atr_multiplier
             return RSICandidate("BUY",stop,smooth,atr) if stop<candle.close else None
-        if self.cfg.rsi_sl_mode=="SIGNAL_CANDLE": stop=candle.high
-        elif self.cfg.rsi_sl_mode=="ATR": stop=candle.close+atr*self.cfg.rsi_atr_multiplier
-        else: stop=candle.close*(1.0+self.cfg.rsi_fixed_sl_percent/100.0)
+        stop=candle.close+atr*self.cfg.rsi_atr_multiplier
         return RSICandidate("SELL",stop,smooth,atr) if stop>candle.close else None
