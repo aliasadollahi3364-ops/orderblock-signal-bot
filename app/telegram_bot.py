@@ -21,6 +21,7 @@ MAIN_MENU = ReplyKeyboardMarkup(
         ["/open", "/stats"],
         ["/history", "/panel"],
         ["/symbols", "/add", "/remove"],
+        ["/radar"],
         ["🥇 نرخ لحظه‌ای طلا"],
         ["⚙️ تنظیمات کلی استراتژی"],
         ["/help", "/menu"],
@@ -103,7 +104,7 @@ async def gold_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             f"انس جهانی: {market.ounce_usd:,.2f} دلار" if market.ounce_usd else "انس جهانی: در دسترس نیست",
             "منبع: NerkhAra",
         ]
-        await _reply_temporary(update, context, "\\n".join(lines))
+        await _reply_temporary(update, context, "\n".join(lines))
     except Exception:
         logger.exception("Could not fetch on-demand 18K gold price.")
         await _reply_temporary(
@@ -249,6 +250,39 @@ async def list_symbols(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     symbols = runtime.manual_symbols
     text = "📋 نمادهای دستی برای اسکن:\n" + ("\n".join(symbols) if symbols else "هنوز نمادی اضافه نشده است.")
     await _reply_temporary(update, context, text)
+
+
+async def radar_watchlist(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show the independent informational 4H Order Block proximity watchlist."""
+    if not await _authorized(update, context):
+        return
+    items = sorted(
+        runtime.radar_watchlist.values(),
+        key=lambda item: (float(item.get("distance_atr", 99)), item.get("symbol", "")),
+    )
+    if not items:
+        await _reply_temporary(
+            update, context,
+            "🔎 رادار اردربلاک خالی است.\n"
+            "رادار هر ۱۵ دقیقه نمادهای دستی WEEX را بررسی می‌کند.\n"
+            "شرایط: OB فعال با امتیاز حداقل ۷۰ و فاصله حداکثر ۰٫۷۵ ATR.\n"
+            "این فهرست هشدار نزدیکی است، نه سیگنال ورود.",
+        )
+        return
+    lines = [
+        "🔎 ارزهای نزدیک به اردربلاک (رادار مستقل)",
+        "اسکن: هر ۱۵ دقیقه | فاصله: حداکثر ۰٫۷۵ ATR | حداقل امتیاز: ۷۰",
+        "",
+    ]
+    for item in items[:30]:
+        direction = "🟢 صعودی" if item.get("side") == "BUY" else "🔴 نزولی"
+        lines.append(
+            f"{item['symbol']} | {direction}\n"
+            f"فاصله: {float(item['distance_atr']):.2f} ATR | امتیاز: {float(item['score']):.0f}/100\n"
+            f"قیمت: {format_price(float(item['price']))} | OB: {format_price(float(item['bottom']))} تا {format_price(float(item['top']))}"
+        )
+    lines += ["", "⚠️ این موارد سیگنال معاملاتی نیستند؛ منطق استراتژی و حساب دمو مستقل باقی می‌مانند."]
+    await _reply_temporary(update, context, "\n".join(lines))
 
 
 async def _add_symbol_requested(update: Update, context: ContextTypes.DEFAULT_TYPE, requested: str) -> None:
@@ -459,6 +493,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             "/demo - موجودی حساب دمو\n/open - معاملات باز دمو\n/stats - آمار دمو\n"
             "/panel - پنل حساب دمو\n/history - تاریخچه دمو\n"
             "فقط نام ارز را بفرست - افزودن نماد دستی (مثلاً BTC یا RENDER)\n/add نماد - افزودن با دستور\n/remove نماد - حذف نماد\n/symbols - فهرست نمادها\n"
+            "/radar - فهرست ارزهای نزدیک به اردربلاک\n"
             "/strategy - تنظیمات کلی استراتژی\n"
             "/strategy نام_گزینه on|off|عدد - تغییر تنظیم\n"
             "/menu - منوی اصلی\n/help - راهنما",
@@ -475,6 +510,7 @@ def build_telegram_application(token: str, allowed_chat_id: str) -> Application:
         ("start", start), ("menu", menu), ("status", status),
         ("demo", demo), ("open", open_positions), ("panel", demo_panel),
         ("history", trade_history), ("stats", stats), ("help", help_command),
+        ("radar", radar_watchlist),
         ("add", add_symbol), ("remove", remove_symbol), ("symbols", list_symbols),
         ("strategy", strategy_settings), ("goldprice", gold_price),
     ):
