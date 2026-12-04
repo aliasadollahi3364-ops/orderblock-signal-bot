@@ -35,7 +35,7 @@ class StrategyConfig:
     trendline_ob_distance_atr:float=.75
     trendline_max_pivot_gap_bars:int=48
     trendline_max_pivot_age_bars:int=64
-    # Legacy persisted settings retained for backward compatibility; not used by the final three-touch trendline path.
+    # Legacy persisted tolerance retained for backward compatibility; two confirmed pivots define trendlines.
     trendline_touch_tolerance_atr:float=.35; trendline_retest_atr:float=.15
     trendline_pullback_max_wait:int=12; trendline_ob_touch_tolerance_atr:float=.35
     require_trendline_pullback:bool=True
@@ -115,9 +115,7 @@ class OrderBlockStrategy:
         self.order_blocks:list[OrderBlock]=[]; self.trend4h=0
         self.last_ph4=self.last_pl4=None
         self.last_ph15=self.last_pl15=self.prev_ph15=self.prev_pl15=None
-        self.third_ph15=self.third_pl15=None
         self.last_ph15_bar=self.last_pl15_bar=self.prev_ph15_bar=self.prev_pl15_bar=None
-        self.third_ph15_bar=self.third_pl15_bar=None
         self._last_4h_timestamp=self._last_15m_timestamp=None
         self._tr4=[]; self._tr15=[]; self._atr4_value=self._atr15_value=None
         self._body4:Deque[float]=deque(maxlen=self.cfg.body_len)
@@ -287,39 +285,33 @@ class OrderBlockStrategy:
         c=idx-self.cfg.pivot15
         if c>=0:
             if self._pivot_high(bars,c,self.cfg.pivot15,self.cfg.pivot15):
-                self.third_ph15,self.third_ph15_bar=self.prev_ph15,self.prev_ph15_bar
                 self.prev_ph15,self.prev_ph15_bar=self.last_ph15,self.last_ph15_bar
                 self.last_ph15,self.last_ph15_bar=bars[c].high,c
             if self._pivot_low(bars,c,self.cfg.pivot15,self.cfg.pivot15):
-                self.third_pl15,self.third_pl15_bar=self.prev_pl15,self.prev_pl15_bar
                 self.prev_pl15,self.prev_pl15_bar=self.last_pl15,self.last_pl15_bar
                 self.last_pl15,self.last_pl15_bar=bars[c].low,c
         self._last_15m_timestamp=candle.timestamp
         if atr is None or atr<=0:return None
         cfg=self.cfg;sma=self.sma200_4h
-        # Trendline logic ported from the final Pine: 3 confirmed pivots,
-        # third-touch validation, confirmed break, then a later retest + confirmation.
+        # Trendline logic matches the revised Pine: two confirmed pivots,
+        # directional slope, confirmed break, then a later retest + confirmation.
         r_now=r_prev=s_now=s_prev=None
-        r_valid=(self.third_ph15 is not None and self.prev_ph15 is not None and
-                 self.last_ph15 is not None and self.third_ph15_bar is not None and
+        r_valid=(self.prev_ph15 is not None and self.last_ph15 is not None and
                  self.prev_ph15_bar is not None and self.last_ph15_bar is not None and
                  self.last_ph15_bar>self.prev_ph15_bar and self.last_ph15<self.prev_ph15)
         if r_valid:
             slope=(self.last_ph15-self.prev_ph15)/(self.last_ph15_bar-self.prev_ph15_bar)
-            expected=self.prev_ph15+slope*(self.third_ph15_bar-self.prev_ph15_bar)
-            r_valid=slope<0 and abs(self.third_ph15-expected)<=atr*cfg.trendline_touch_tolerance_atr
+            r_valid=slope<0
             if r_valid:
                 r_now=self._line_value(self.prev_ph15,self.prev_ph15_bar,self.last_ph15,self.last_ph15_bar,idx)
                 r_prev=self._line_value(self.prev_ph15,self.prev_ph15_bar,self.last_ph15,self.last_ph15_bar,idx-1)
 
-        s_valid=(self.third_pl15 is not None and self.prev_pl15 is not None and
-                 self.last_pl15 is not None and self.third_pl15_bar is not None and
+        s_valid=(self.prev_pl15 is not None and self.last_pl15 is not None and
                  self.prev_pl15_bar is not None and self.last_pl15_bar is not None and
                  self.last_pl15_bar>self.prev_pl15_bar and self.last_pl15>self.prev_pl15)
         if s_valid:
             slope=(self.last_pl15-self.prev_pl15)/(self.last_pl15_bar-self.prev_pl15_bar)
-            expected=self.prev_pl15+slope*(self.third_pl15_bar-self.prev_pl15_bar)
-            s_valid=slope>0 and abs(self.third_pl15-expected)<=atr*cfg.trendline_touch_tolerance_atr
+            s_valid=slope>0
             if s_valid:
                 s_now=self._line_value(self.prev_pl15,self.prev_pl15_bar,self.last_pl15,self.last_pl15_bar,idx)
                 s_prev=self._line_value(self.prev_pl15,self.prev_pl15_bar,self.last_pl15,self.last_pl15_bar,idx-1)
