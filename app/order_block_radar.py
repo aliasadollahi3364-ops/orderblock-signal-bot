@@ -97,10 +97,10 @@ async def run_order_block_radar(settings) -> None:
                             await bot.send_message(
                                 chat_id=settings.telegram_chat_id,
                                 text=(
-                                    f"🔎 ورود به رادار اردربلاک | {symbol}\\n"
-                                    f"جهت OB: {side} | فاصله: {item['distance_atr']:.2f} ATR\\n"
-                                    f"امتیاز OB: {item['score']:.0f}/100\\n"
-                                    f"قیمت: {item['price']:.8g} | محدوده: {item['bottom']:.8g} تا {item['top']:.8g}\\n"
+                                    f"🔎 ورود به رادار اردربلاک | {symbol}\n"
+                                    f"جهت OB: {side} | فاصله: {item['distance_atr']:.2f} ATR\n"
+                                    f"امتیاز OB: {item['score']:.0f}/100\n"
+                                    f"قیمت: {item['price']:.8g} | محدوده: {item['bottom']:.8g} تا {item['top']:.8g}\n"
                                     "این فقط هشدار نزدیک‌شدن است؛ سیگنال ورود نیست و معامله‌ای ایجاد نمی‌کند."
                                 ),
                             )
