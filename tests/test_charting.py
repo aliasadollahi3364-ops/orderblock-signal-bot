@@ -11,4 +11,4 @@ def test_signal_chart_accepts_line_only_rsi_divergence_overlay():
         rows, "BTC/USDT", "BUY", 103, 99, 104, 105, 106,
         divergence_lines=((0, 100.5, 1800000, 99.5, "BULLISH"),),
     )
-    assert chart.read(8) == b"\\x89PNG\\r\\n\\x1a\\n"
+    assert chart.read(8) == b"\x89PNG\r\n\x1a\n"
