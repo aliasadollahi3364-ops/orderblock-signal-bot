@@ -117,6 +117,20 @@ def _closed_trade_record(position, event_time: str, trade_events: list[dict]) ->
     }
 
 
+def _active_ob_distance(engine: OrderBlockStrategy, price: float) -> float | None:
+    """Backward-compatible price-normalized distance helper used by existing tests."""
+    zones = [ob for ob in engine.order_blocks if ob.active and not ob.used]
+    if not zones:
+        return None
+
+    def distance(ob):
+        if ob.bottom <= price <= ob.top:
+            return 0.0
+        return min(abs(price - ob.top), abs(price - ob.bottom)) / max(price, 1e-12)
+
+    return min(distance(ob) for ob in zones)
+
+
 def _active_ob_distance_atr(
     engine: OrderBlockStrategy, price: float, min_score: float,
 ) -> float | None:
