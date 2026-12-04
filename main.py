@@ -15,7 +15,6 @@ from app.demo import DemoAccount
 from app.fx_rate import format_price, rate_source_line
 from app.gold_signals import GoldSignalEngine, POLL_SECONDS, format_gold_signal, format_toman
 from app.market_data import WeexMarketData
-from app.order_block_radar import run_order_block_radar
 from app.scanner import AutomaticScanner, open_demo_from_signal
 from app.runtime import runtime
 from app.storage import SQLiteStore
@@ -317,15 +316,9 @@ async def run_crypto_scanner(settings: Settings) -> None:
         on_pending_event=on_pending_event,
     )
     logger.info("Pine strategy scanner started; manual symbols only; demo-only.")
-    radar_task = asyncio.create_task(run_order_block_radar(settings, market_data))
     try:
         await asyncio.to_thread(scanner.run_forever, settings.scan_interval_seconds)
     finally:
-        radar_task.cancel()
-        try:
-            await radar_task
-        except asyncio.CancelledError:
-            pass
         market_data.close()
         if bot is not None:
             await bot.shutdown()
