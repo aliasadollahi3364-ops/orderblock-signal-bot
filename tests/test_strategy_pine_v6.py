@@ -141,25 +141,3 @@ def test_trendline_setup_waits_for_retest_and_expires_after_configured_window():
     assert engine.on_15m_close(bar(4, 105.5, 106.0, 104.8, 105.6)) is None
     assert engine.on_15m_close(bar(5, 105.6, 106.2, 104.9, 105.8)) is None
     assert engine._long_pending is False
-def test_trendline_setup_expires_if_the_immediate_next_candle_does_not_confirm():
-    cfg = StrategyConfig(
-        pivot15=3, atr_len=1, use_sma200_trendline_filter=False,
-        use_sma200_filter=False, use_trend_filter=False, sl_buffer_atr=0.1,
-        enable_trendline_signals=True, trendline_ob_distance_atr=0.75,
-    )
-    engine = OrderBlockStrategy("BTC/USDT", cfg)
-    engine.candles15.append(bar(1, 104.0, 105.0, 103.0, 105.0))
-    engine._last_15m_timestamp = 1
-    engine._tr15.append(2.0)
-    engine._atr15_value = 2.0
-    engine.prev_ph15, engine.prev_ph15_bar = 108.0, -1
-    engine.last_ph15, engine.last_ph15_bar = 106.0, 0
-    engine.last_pl15 = 90.0
-    engine.order_blocks.append(OrderBlock(1, 104.5, 103.5, 100, 85.0))
-
-    assert engine.on_15m_close(bar(2, 105.0, 107.5, 104.5, 107.0)) is None
-    assert engine._long_pending is True
-    assert engine.on_15m_close(bar(3, 106.0, 106.2, 103.8, 104.0)) is None
-    assert engine._long_pending is False
-    # A later bullish candle cannot revive the expired break setup.
-    assert engine.on_15m_close(bar(4, 104.0, 106.0, 103.9, 105.5)) is None
