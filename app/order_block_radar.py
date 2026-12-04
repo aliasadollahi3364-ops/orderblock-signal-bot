@@ -44,7 +44,7 @@ def build_radar_snapshot(market_data: Any, symbols: list[str], min_ob_score: int
                 price = closed[-1].close
             candidates = []
             for ob in engine.order_blocks:
-                if not ob.active or ob.used or ob.score < min_ob_score:
+                if not ob.active or ob.score < min_ob_score:
                     continue
                 if ob.bottom <= price <= ob.top:
                     distance_atr = 0.0
