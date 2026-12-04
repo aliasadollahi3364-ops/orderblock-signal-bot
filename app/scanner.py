@@ -62,36 +62,42 @@ def _to_candles(rows: list[list[float]]) -> list[Candle]:
     return sorted({bar.timestamp: bar for bar in result}.values(), key=lambda bar: bar.timestamp)
 
 
-def _ordered_feed(engine: OrderBlockStrategy, bars4: list[Candle],
-                  bars15: list[Candle]) -> tuple[list[Signal], EarlyWarning | None]:
-    """Replay closed candles by close-time; process the final 15m bar before the new 4h close on boundary ties to avoid HTF lookahead."""
+def _ordered_feed(
+    engine: OrderBlockStrategy,
+    bars4: list[Candle],
+    bars15: list[Candle],
+    since_timestamp: int | None = None,
+) -> tuple[list[Signal], EarlyWarning | None]:
+    """Replay closed candles chronologically and return signals from newly due 15m bars only."""
     events: list[tuple[int, int, Candle]] = []
     events.extend((bar.timestamp + MS_4H, 1, bar) for bar in bars4)
     events.extend((bar.timestamp + MS_15M, 0, bar) for bar in bars15)
     events.sort(key=lambda event: (event[0], event[1]))
-    latest_signals: list[Signal] = []
-    latest_warning = None
     now_ms = int(time.time() * 1000)
+    completed_15m = [bar for bar in bars15 if bar.timestamp + MS_15M <= now_ms]
+    if not completed_15m:
+        return [], None
+    latest_bar_timestamp = completed_15m[-1].timestamp
+    new_signals: list[Signal] = []
+    latest_new_warning = None
     for close_time, kind, bar in events:
         if close_time > now_ms:
             continue
         if kind == 1:
             engine.on_4h_close(bar)
-        else:
-            candle_signals = engine.on_15m_close_all(bar)
-            if candle_signals:
-                latest_signals = candle_signals
-            if engine.last_early_warning is not None:
-                latest_warning = engine.last_early_warning
-    completed_15m = [b for b in bars15 if b.timestamp + MS_15M <= now_ms]
-    if not completed_15m:
-        return [], None
-    latest_bar_timestamp = completed_15m[-1].timestamp
-    current_signals = (latest_signals if latest_signals and
-                       latest_signals[0].timestamp == latest_bar_timestamp else [])
-    current_warning = (latest_warning if latest_warning is not None and
-                       latest_warning.timestamp == latest_bar_timestamp else None)
-    return current_signals, current_warning
+            continue
+        candle_signals = engine.on_15m_close_all(bar)
+        is_new_bar = (
+            bar.timestamp == latest_bar_timestamp
+            if since_timestamp is None
+            else bar.timestamp > since_timestamp
+        )
+        if is_new_bar:
+            new_signals.extend(candle_signals or [])
+            warning = engine.last_early_warning
+            if warning is not None and warning.timestamp == bar.timestamp:
+                latest_new_warning = warning
+    return new_signals, latest_new_warning
 
 
 def _closed_trade_record(position, event_time: str, trade_events: list[dict]) -> dict:
@@ -110,17 +116,31 @@ def _closed_trade_record(position, event_time: str, trade_events: list[dict]) ->
     }
 
 
-def _active_ob_distance(engine: OrderBlockStrategy, price: float) -> float | None:
-    zones = [ob for ob in engine.order_blocks if ob.active and not ob.used]
-    if not zones:
+def _active_ob_distance_atr(
+    engine: OrderBlockStrategy, price: float, min_score: float,
+) -> float | None:
+    """Return distance to the nearest active, unused, sufficiently strong 4H OB in ATR units."""
+    atr = engine._atr4_value
+    if atr is None or atr <= 0 or price <= 0:
         return None
+    distances = []
+    for ob in engine.order_blocks:
+        if not ob.active or ob.used or ob.score < min_score:
+            continue
+        distance = 0.0 if ob.bottom <= price <= ob.top else (
+            min(abs(price - ob.top), abs(price - ob.bottom)) / atr
+        )
+        distances.append(distance)
+    return min(distances) if distances else None
 
-    def distance(ob):
-        if ob.bottom <= price <= ob.top:
-            return 0.0
-        return min(abs(price - ob.top), abs(price - ob.bottom)) / max(price, 1e-12)
 
-    return min(distance(ob) for ob in zones)
+def _scan_interval_seconds(distance_atr: float | None) -> int:
+    """Near OB: every 15m; medium: every 30m; far/no qualifying OB: every 60m."""
+    if distance_atr is not None and distance_atr <= 0.75:
+        return MS_15M // 1000
+    if distance_atr is not None and distance_atr <= 1.5:
+        return 2 * MS_15M // 1000
+    return 4 * MS_15M // 1000
 
 
 class AutomaticScanner:
@@ -148,6 +168,8 @@ class AutomaticScanner:
         self._last_demo_bar: dict[str, int] = {}
         self._last_signal_bar: dict[tuple[str, str], int] = {}
         self._last_early_warning_bar: dict[str, int] = {}
+        self._last_strategy_eval_at: dict[str, float] = {}
+        self._last_strategy_bar: dict[str, int] = {}
         self._selected: list[str] = []
 
     def _cancel_remaining_pending(self, symbol: str, timestamp: int, reason: str,
@@ -331,9 +353,10 @@ class AutomaticScanner:
 
         # Evaluate every manually added symbol. Do not require an active OB here:
         # a valid 15m trendline setup is an independent entry path.
-        market_cache: dict[str, tuple[list[Candle], list[Candle], float, StrategyConfig]] = {}
+        market_cache: dict[str, tuple[list[Candle], list[Candle], float, StrategyConfig, float | None, int]] = {}
         selected_markets: list[MarketCandidate] = []
         ob_candidate_count = 0
+        radar_snapshot: dict[str, dict[str, Any]] = {}
         now_ms = int(time.time() * 1000)
         for market in markets[:self.candidate_limit]:
             try:
@@ -357,21 +380,70 @@ class AutomaticScanner:
                     ), None)
                 if last_price is None or last_price <= 0:
                     continue
+                distance_atr = _active_ob_distance_atr(
+                    htf_engine, last_price, symbol_config.min_ob_score,
+                )
+                scan_interval = _scan_interval_seconds(distance_atr)
                 selected_markets.append(market)
-                market_cache[market.symbol] = (bars4, [], last_price, symbol_config)
+                market_cache[market.symbol] = (
+                    bars4, [], last_price, symbol_config, distance_atr, scan_interval,
+                )
+                if distance_atr is not None and distance_atr <= 0.75:
+                    nearest = min(
+                        (
+                            ob for ob in htf_engine.order_blocks
+                            if ob.active and not ob.used and ob.score >= symbol_config.min_ob_score
+                        ),
+                        key=lambda ob: (
+                            0.0 if ob.bottom <= last_price <= ob.top else
+                            min(abs(last_price - ob.top), abs(last_price - ob.bottom))
+                            / max(htf_engine._atr4_value or 1.0, 1e-12)
+                        ),
+                        default=None,
+                    )
+                    if nearest is not None:
+                        radar_snapshot[market.symbol] = {
+                            "symbol": market.symbol,
+                            "side": "BUY" if nearest.direction > 0 else "SELL",
+                            "price": float(last_price),
+                            "top": float(nearest.top),
+                            "bottom": float(nearest.bottom),
+                            "distance_atr": float(distance_atr),
+                            "score": float(nearest.score),
+                            "origin_time": int(nearest.origin_time),
+                            "updated_at": datetime.now(timezone.utc).isoformat(),
+                        }
             except Exception:
                 errors += 1
                 log.exception("4h screening failed for %s", market.symbol)
 
         signals: list[Signal] = []
         runtime.scanner_state = "SCANNING_15M"
+        now_monotonic = time.monotonic()
         for market in selected_markets:
             try:
-                bars4 = market_cache[market.symbol][0]
-                symbol_config = market_cache[market.symbol][3]
+                cache = market_cache[market.symbol]
+                bars4, _, _, symbol_config, distance_atr, scan_interval = cache
+                last_eval = self._last_strategy_eval_at.get(market.symbol)
+                if last_eval is not None and now_monotonic - last_eval < scan_interval:
+                    continue
+
                 bars15 = _to_candles(self.market_data.fetch_ohlcv(market.symbol, "15m", 3520))
                 engine = OrderBlockStrategy(market.symbol, symbol_config)
-                candle_signals, early_warning = _ordered_feed(engine, bars4, bars15)
+                previous_bar = self._last_strategy_bar.get(market.symbol)
+                candle_signals, early_warning = _ordered_feed(
+                    engine, bars4, bars15, since_timestamp=previous_bar,
+                )
+                completed_bars = [bar for bar in bars15 if bar.timestamp + MS_15M <= now_ms]
+                if completed_bars:
+                    self._last_strategy_bar[market.symbol] = completed_bars[-1].timestamp
+                    self._last_strategy_eval_at[market.symbol] = now_monotonic
+                log.debug(
+                    "Strategy scan %s: OB distance=%s ATR, interval=%ss",
+                    market.symbol,
+                    "none" if distance_atr is None else f"{distance_atr:.2f}",
+                    scan_interval,
+                )
                 if (early_warning is not None and
                         self._last_early_warning_bar.get(early_warning.symbol) != early_warning.timestamp):
                     self._last_early_warning_bar[early_warning.symbol] = early_warning.timestamp
@@ -389,6 +461,10 @@ class AutomaticScanner:
             except Exception:
                 errors += 1
                 log.exception("15m strategy evaluation failed for %s", market.symbol)
+
+        # The former standalone radar now feeds the main scanner's priority tiers.
+        # Keep /radar informational, but do not run a second market-data polling loop.
+        runtime.radar_watchlist = radar_snapshot
 
         for position in list(runtime.account.open_positions):
             try:
