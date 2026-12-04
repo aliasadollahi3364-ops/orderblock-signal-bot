@@ -128,7 +128,7 @@ def test_two_pivot_trendline_setup_waits_for_retest_and_expires_after_configured
         trendline_pullback_max_wait=2,
     )
     engine = OrderBlockStrategy("BTC/USDT", cfg)
-    _seed_valid_three_touch_resistance(engine)
+    _seed_valid_two_pivot_resistance(engine)
     engine.order_blocks.append(OrderBlock(1, 106.0, 105.0, 100, 85.0))
 
     assert engine.on_15m_close(bar(2, 105.0, 107.5, 104.5, 107.0)) is None
