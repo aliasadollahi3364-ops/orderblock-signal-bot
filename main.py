@@ -317,9 +317,15 @@ async def run_crypto_scanner(settings: Settings) -> None:
         on_pending_event=on_pending_event,
     )
     logger.info("Pine strategy scanner started; manual symbols only; demo-only.")
+    radar_task = asyncio.create_task(run_order_block_radar(settings, market_data))
     try:
         await asyncio.to_thread(scanner.run_forever, settings.scan_interval_seconds)
     finally:
+        radar_task.cancel()
+        try:
+            await radar_task
+        except asyncio.CancelledError:
+            pass
         market_data.close()
         if bot is not None:
             await bot.shutdown()
@@ -426,7 +432,6 @@ async def main() -> None:
         server.serve(),
         run_telegram(settings.telegram_bot_token, settings.telegram_chat_id),
         run_crypto_scanner(settings),
-        run_order_block_radar(settings),
         run_gold_signal_scanner(settings),
     )
 
