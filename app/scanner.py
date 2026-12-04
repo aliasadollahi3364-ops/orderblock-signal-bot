@@ -72,9 +72,9 @@ def _ordered_feed(
     events: list[tuple[int, int, Candle]] = []
     events.extend((bar.timestamp + MS_4H, 1, bar) for bar in bars4)
     events.extend((bar.timestamp + MS_15M, 0, bar) for bar in bars15)
-    # At a shared boundary, process the newly closed 4H candle before the 15m candle,
-    # matching request.security(...[1], lookahead_on) in the Pine strategy.
-    events.sort(key=lambda event: (event[0], 0 if event[1] == 1 else 1))
+    # The 15m candle ending at the 4H boundary still belongs to the prior
+    # HTF context; apply the newly confirmed 4H candle to the next 15m bar.
+    events.sort(key=lambda event: (event[0], event[1]))
     now_ms = int(time.time() * 1000)
     completed_15m = [bar for bar in bars15 if bar.timestamp + MS_15M <= now_ms]
     if not completed_15m:
