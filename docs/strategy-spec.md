@@ -14,3 +14,14 @@ Source of truth: user-supplied Pine Script v6, titled WEEX 4H Order Blocks + 15m
 - Pine has one 2.5R target. The separate demo ledger remains unchanged by prior agreement: fixed $100 starting balance, $5 margin, 5x leverage, partial demo targets 1R/2R/3R and BE/trailing ledger behavior. These are demo-account bookkeeping rules, not Pine signal parameters.
 - The small 10-symbol Pine table is not the bot universe. The bot keeps its WEEX two-stage market scanner.
 - Demo only: public market data; no private account endpoints and no real orders.
+
+
+## Adaptive 15m scan scheduling
+
+- The main scanner uses the nearest active, unused 4H order block with score >= the configured minimum and measures distance in 4H ATR units.
+- At <= 0.75 ATR, the symbol's 15m strategy evaluation runs on every newly closed 15m candle.
+- Above 0.75 and <= 1.5 ATR, it runs every 2 closed 15m candles (30 minutes).
+- Above 1.5 ATR, or when no qualifying active OB exists, it runs every 4 closed 15m candles (60 minutes).
+- When a symbol moves into a higher-priority distance tier, its next strategy scan is accelerated according to the new interval.
+- All manually selected symbols remain in the universe. Pending setup and open demo-position management continue independently on every scanner cycle.
+- The standalone radar polling task is removed; the same main-scanner 4H screening refreshes the informational /radar watchlist. This changes scan scheduling only, not entry/exit rules. Live trading remains disabled.
