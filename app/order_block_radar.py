@@ -71,9 +71,11 @@ def build_radar_snapshot(market_data: Any, symbols: list[str], min_ob_score: int
     return snapshot
 
 
-async def run_order_block_radar(settings) -> None:
+async def run_order_block_radar(settings, market_data=None) -> None:
     """Refresh the separate watchlist every 15 minutes; never touches strategy execution."""
-    market_data = WeexMarketData(settings.exchange_id, settings.quote_currency)
+    owns_market_data = market_data is None
+    if market_data is None:
+        market_data = WeexMarketData(settings.exchange_id, settings.quote_currency)
     logger = logging.getLogger("order-block-radar")
     try:
         while True:
@@ -114,4 +116,5 @@ async def run_order_block_radar(settings) -> None:
                 logger.exception("Order Block radar cycle failed; retrying next interval.")
             await asyncio.sleep(RADAR_INTERVAL_SECONDS)
     finally:
-        market_data.close()
+        if owns_market_data:
+            market_data.close()
