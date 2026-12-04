@@ -87,10 +87,11 @@ def _ordered_feed(
             engine.on_4h_close(bar)
             continue
         candle_signals = engine.on_15m_close_all(bar)
+        # Signals are actionable only on the latest closed candle at scan time.
+        # Older candles are replayed to rebuild strategy state, never emitted late.
         is_new_bar = (
             bar.timestamp == latest_bar_timestamp
-            if since_timestamp is None
-            else bar.timestamp > since_timestamp
+            and (since_timestamp is None or latest_bar_timestamp > since_timestamp)
         )
         if is_new_bar:
             new_signals.extend(candle_signals or [])
