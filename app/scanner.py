@@ -67,6 +67,7 @@ def _ordered_feed(
     bars4: list[Candle],
     bars15: list[Candle],
     since_timestamp: int | None = None,
+    position_open: bool = False,
 ) -> tuple[list[Signal], EarlyWarning | None]:
     """Replay closed candles chronologically and return signals from newly due 15m bars only."""
     events: list[tuple[int, int, Candle]] = []
@@ -88,12 +89,14 @@ def _ordered_feed(
         if kind == 1:
             engine.on_4h_close(bar)
             continue
-        candle_signals = engine.on_15m_close_all(bar)
         # Signals are actionable only on the latest closed candle at scan time.
         # Older candles are replayed to rebuild strategy state, never emitted late.
         is_new_bar = (
             bar.timestamp == latest_bar_timestamp
             and (since_timestamp is None or latest_bar_timestamp > since_timestamp)
+        )
+        candle_signals = engine.on_15m_close_all(
+            bar, allow_entries=not (position_open and is_new_bar)
         )
         if is_new_bar:
             new_signals.extend(candle_signals or [])
@@ -448,8 +451,11 @@ class AutomaticScanner:
                 bars15 = _to_candles(self.market_data.fetch_ohlcv(market.symbol, "15m", 3520))
                 engine = OrderBlockStrategy(market.symbol, symbol_config)
                 previous_bar = self._last_strategy_bar.get(market.symbol)
+                existing_position = runtime.account.positions.get(market.symbol)
+                position_open = existing_position is not None and not existing_position.closed
                 candle_signals, early_warning = _ordered_feed(
                     engine, bars4, bars15, since_timestamp=previous_bar,
+                    position_open=position_open,
                 )
                 completed_bars = [bar for bar in bars15 if bar.timestamp + MS_15M <= now_ms]
                 if completed_bars:
@@ -467,6 +473,9 @@ class AutomaticScanner:
                     if self.on_early_warning:
                         self.on_early_warning(early_warning)
                 for signal in candle_signals:
+                    current_position = runtime.account.positions.get(signal.symbol)
+                    if current_position is not None and not current_position.closed:
+                        continue
                     signal_key = (signal.symbol, signal.method)
                     if self._last_signal_bar.get(signal_key) == signal.timestamp:
                         continue
@@ -563,7 +572,8 @@ def open_demo_from_signal(signal: Signal):
         entry_time = datetime.fromtimestamp((signal.timestamp + MS_15M) / 1000, timezone.utc).isoformat()
         position = runtime.account.open_position(
             signal.symbol, side, signal.entry, signal.stop, opened_at=entry_time,
-            risk_percent=runtime.strategy_config.risk_percent, risk_reward=signal.risk_reward,
+            risk_percent=runtime.strategy_config.risk_percent * signal.risk_multiplier,
+            risk_reward=signal.risk_reward,
         )
         runtime.persist_demo_state()
         return position
