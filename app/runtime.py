@@ -32,7 +32,7 @@ class BotRuntime:
         # before the scanner books each demo leg, so never persist a partial
         # account snapshot against a book that already records both fills.
         for symbol, setup in self.pending_limits.setups.items():
-            position = self.account.positions.get(symbol)
+            position = self.account.get_open_position(symbol, "ORDER_BLOCK")
             persisted_legs = position.legs if position else []
             for pending_leg in setup.limits:
                 if pending_leg.status is not PendingStatus.FILLED:
