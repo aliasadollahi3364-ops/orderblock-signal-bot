@@ -481,7 +481,6 @@ class AutomaticScanner:
                     if self._last_signal_bar.get(signal_key) == signal.timestamp:
                         continue
                     self._last_signal_bar[signal_key] = signal.timestamp
-                    self._last_demo_bar[signal.symbol] = signal.timestamp
                     signals.append(signal)
                     if self.on_signal:
                         self.on_signal(signal)
@@ -511,6 +510,10 @@ class AutomaticScanner:
                 event_time = datetime.fromtimestamp((bar.timestamp + MS_15M) / 1000, timezone.utc).isoformat()
                 close_time = bar.timestamp + MS_15M
                 for position in positions:
+                    # Do not evaluate a newly opened trade against the same candle
+                    # that generated its entry; older trades on this symbol still advance.
+                    if position.opened_at == event_time:
+                        continue
                     events = runtime.account.process_candle(
                         high=bar.high, low=bar.low, symbol=symbol,
                         trade_id=position.trade_id,
