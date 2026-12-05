@@ -350,6 +350,16 @@ async def run_gold_signal_scanner(settings: Settings) -> None:
                 # Send one plain price report immediately after startup, then every 2 hours.
                 report_now = datetime.now(timezone.utc)
                 if next_price_report_at is None or report_now >= next_price_report_at:
+                    # Display-only estimate of the 18K gold premium; it never enters trading logic.
+                    bubble_price_toman = None
+                    if market.usd_toman is not None and market.ounce_usd is not None:
+                        intrinsic_18k = market.ounce_usd * market.usd_toman * 0.75 / 31.1034768
+                        bubble_price_toman = market.price_toman - intrinsic_18k
+                    bubble_line = (
+                        f"حباب طلای ۱۸ عیار: {format_toman(bubble_price_toman)}"
+                        if bubble_price_toman is not None else
+                        "حباب طلای ۱۸ عیار: داده در دسترس نیست"
+                    )
                     price_report = (
                         "🥇 گزارش دوره‌ای قیمت طلای ۱۸ عیار\n"
                         f"قیمت هر گرم: {format_toman(market.price_toman)}\n"
@@ -361,6 +371,7 @@ async def run_gold_signal_scanner(settings: Settings) -> None:
                         "انس جهانی: در دسترس نیست"
                     )
                     price_report += (
+                        f"\n{bubble_line}"
                         f"\nزمان آخرین به‌روزرسانی: {market.updated_at.strftime('%Y-%m-%d %H:%M UTC')}\n"
                         "منبع: NerkhAra\n"
                         "این پیام فقط گزارش قیمت است و سیگنال یا معامله ایجاد نمی‌کند."
