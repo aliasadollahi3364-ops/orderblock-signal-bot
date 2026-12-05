@@ -113,6 +113,7 @@ def _closed_trade_record(position, event_time: str, trade_events: list[dict]) ->
     outcome = "WIN" if pnl > 1e-9 else "LOSS" if pnl < -1e-9 else "BREAKEVEN"
     return {
         "symbol": position.symbol, "side": position.side.value,
+        "trade_id": position.trade_id, "method": position.method,
         "type": "POSITION_CLOSED",
         "exit_type": final_event.get("type", "CLOSED"),
         "entry": position.entry,
@@ -451,11 +452,9 @@ class AutomaticScanner:
                 bars15 = _to_candles(self.market_data.fetch_ohlcv(market.symbol, "15m", 3520))
                 engine = OrderBlockStrategy(market.symbol, symbol_config)
                 previous_bar = self._last_strategy_bar.get(market.symbol)
-                existing_position = runtime.account.positions.get(market.symbol)
-                position_open = existing_position is not None and not existing_position.closed
                 candle_signals, early_warning = _ordered_feed(
                     engine, bars4, bars15, since_timestamp=previous_bar,
-                    position_open=position_open,
+                    position_open=False,
                 )
                 completed_bars = [bar for bar in bars15 if bar.timestamp + MS_15M <= now_ms]
                 if completed_bars:
@@ -473,8 +472,10 @@ class AutomaticScanner:
                     if self.on_early_warning:
                         self.on_early_warning(early_warning)
                 for signal in candle_signals:
-                    current_position = runtime.account.positions.get(signal.symbol)
-                    if current_position is not None and not current_position.closed:
+                    side = Side.LONG if signal.side == "BUY" else Side.SHORT
+                    if not runtime.account.can_open_signal(
+                        signal.symbol, side, signal.method, signal.signal_sources,
+                    ):
                         continue
                     signal_key = (signal.symbol, signal.method)
                     if self._last_signal_bar.get(signal_key) == signal.timestamp:
@@ -492,63 +493,71 @@ class AutomaticScanner:
         # Keep /radar informational, but do not run a second market-data polling loop.
         runtime.radar_watchlist = radar_snapshot
 
+        # Fetch each symbol candle once, then advance every independent trade ledger.
+        open_by_symbol: dict[str, list] = {}
         for position in list(runtime.account.open_positions):
+            open_by_symbol.setdefault(position.symbol, []).append(position)
+        for symbol, positions in open_by_symbol.items():
             try:
-                rows = self.market_data.fetch_ohlcv(position.symbol, "15m", 2)
+                rows = self.market_data.fetch_ohlcv(symbol, "15m", 2)
                 bars = _to_candles(rows)
                 if not bars:
                     continue
                 now_ms = int(time.time() * 1000)
                 bar = next((item for item in reversed(bars)
                             if item.timestamp + MS_15M <= now_ms), None)
-                if bar is None or self._last_demo_bar.get(position.symbol) == bar.timestamp:
+                if bar is None or self._last_demo_bar.get(symbol) == bar.timestamp:
                     continue
-                self._last_demo_bar[position.symbol] = bar.timestamp
-                events = runtime.account.process_candle(
-                    high=bar.high, low=bar.low, symbol=position.symbol
-                )
                 event_time = datetime.fromtimestamp((bar.timestamp + MS_15M) / 1000, timezone.utc).isoformat()
-                trade_records = []
-                for event in events:
-                    record = {
-                        "symbol": position.symbol,
-                        "side": position.side.value,
-                        "time": event_time,
-                        "entry": position.entry,
-                        **event,
-                        "realized_pnl": position.realized_pnl,
-                    }
-                    runtime.closed_trade_events.append(record)
-                    trade_records.append(record)
-                    if event.get("type") in {"TP1", "TP2", "TP3"} and self.on_trade_event:
-                        self.on_trade_event(record)
                 close_time = bar.timestamp + MS_15M
-                close_record = None
-                if position.closed and events:
-                    close_record = _closed_trade_record(position, event_time, events)
-                    runtime.closed_trade_events.append(close_record)
-                cancelled_legs = []
-                if position.closed:
-                    cancelled_legs = self._cancel_remaining_pending(
-                        position.symbol, close_time,
-                        "پوزیشن دمو بسته شد؛ لیمیت باقیمانده دیگر معتبر نیست",
-                        persist=False, notify=False,
+                for position in positions:
+                    events = runtime.account.process_candle(
+                        high=bar.high, low=bar.low, symbol=symbol,
+                        trade_id=position.trade_id,
                     )
-                elif any(event.get("type") in {"TP1", "TP2", "TP3"} for event in events):
-                    cancelled_legs = self._cancel_remaining_pending(
-                        position.symbol, close_time,
-                        "هدف سود فعال شد؛ ورود عمیق‌تر برای همین معامله لغو شد",
-                        persist=False, notify=False,
-                    )
-                if events or cancelled_legs:
-                    runtime.persist_demo_state()
-                if close_record is not None and self.on_trade_event:
-                    self.on_trade_event(close_record)
-                if cancelled_legs:
-                    self._notify_pending_cancellations(position.symbol, close_time, cancelled_legs)
+                    for event in events:
+                        record = {
+                            "symbol": symbol,
+                            "side": position.side.value,
+                            "trade_id": position.trade_id,
+                            "method": position.method,
+                            "time": event_time,
+                            "entry": position.entry,
+                            **event,
+                            "realized_pnl": position.realized_pnl,
+                        }
+                        runtime.closed_trade_events.append(record)
+                        if event.get("type") in {"TP1", "TP2", "TP3"} and self.on_trade_event:
+                            self.on_trade_event(record)
+                    close_record = None
+                    if position.closed and events:
+                        close_record = _closed_trade_record(position, event_time, events)
+                        runtime.closed_trade_events.append(close_record)
+                    cancelled_legs = []
+                    # Pending limit legs belong to the OB setup, not to unrelated
+                    # Trendline/RSI trades on the same market.
+                    if position.legs and position.closed:
+                        cancelled_legs = self._cancel_remaining_pending(
+                            symbol, close_time,
+                            "پوزیشن دمو بسته شد؛ لیمیت باقیمانده دیگر معتبر نیست",
+                            persist=False, notify=False,
+                        )
+                    elif position.legs and any(event.get("type") in {"TP1", "TP2", "TP3"} for event in events):
+                        cancelled_legs = self._cancel_remaining_pending(
+                            symbol, close_time,
+                            "هدف سود فعال شد؛ ورود عمیق‌تر برای همین معامله لغو شد",
+                            persist=False, notify=False,
+                        )
+                    if close_record is not None and self.on_trade_event:
+                        self.on_trade_event(close_record)
+                    if cancelled_legs:
+                        self._notify_pending_cancellations(symbol, close_time, cancelled_legs)
+                    if events or cancelled_legs:
+                        runtime.persist_demo_state()
+                self._last_demo_bar[symbol] = bar.timestamp
             except Exception:
                 errors += 1
-                log.exception("Demo position management failed for %s", position.symbol)
+                log.exception("Demo position management failed for %s", symbol)
 
         self._selected = [market.symbol for market in selected_markets]
         runtime.selected_symbols = list(self._selected)
@@ -573,7 +582,8 @@ def open_demo_from_signal(signal: Signal):
         position = runtime.account.open_position(
             signal.symbol, side, signal.entry, signal.stop, opened_at=entry_time,
             risk_percent=runtime.strategy_config.risk_percent * signal.risk_multiplier,
-            risk_reward=signal.risk_reward,
+            risk_reward=signal.risk_reward, method=signal.method,
+            signal_sources=signal.signal_sources,
         )
         runtime.persist_demo_state()
         return position
