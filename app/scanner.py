@@ -239,7 +239,7 @@ class AutomaticScanner:
         # scans are delayed or the process was temporarily offline.
         now_ms = int(time.time() * 1000)
         for symbol, setup in list(runtime.pending_limits.setups.items()):
-            position = runtime.account.positions.get(symbol)
+            position = runtime.account.get_open_position(symbol, "ORDER_BLOCK")
             if not setup.active and (position is None or position.closed):
                 continue
             try:
@@ -321,16 +321,18 @@ class AutomaticScanner:
                     # A filled leg becomes a demo position at this candle's
                     # limit price. Manage it on this and each subsequent closed
                     # candle, with the demo ledger's conservative stop priority.
-                    position = runtime.account.positions.get(symbol)
+                    position = runtime.account.get_open_position(symbol, "ORDER_BLOCK")
                     if position is not None and not position.closed:
                         trade_events = runtime.account.process_candle(
                             high=bar.high, low=bar.low, symbol=symbol,
+                            trade_id=position.trade_id,
                             allow_targets=not filled_this_bar,
                         )
                         trade_records = []
                         for event in trade_events:
                             record = {
                                 "symbol": symbol, "side": position.side.value,
+                                "trade_id": position.trade_id, "method": position.method,
                                 "time": event_time, "entry": position.entry, **event,
                                 "realized_pnl": position.realized_pnl,
                             }
@@ -367,7 +369,8 @@ class AutomaticScanner:
                     # Persist the candle cursor even when no pending event fired,
                     # so a restart cannot replay an already-managed OHLC range.
                     runtime.persist_pending_limits()
-                    self._last_demo_bar[symbol] = bar.timestamp
+                    if position is not None:
+                        self._last_demo_bar[position.trade_id] = bar.timestamp
             except Exception:
                 errors += 1
                 log.exception("Pending limit processing failed for %s", symbol)
@@ -505,14 +508,19 @@ class AutomaticScanner:
                 now_ms = int(time.time() * 1000)
                 bar = next((item for item in reversed(bars)
                             if item.timestamp + MS_15M <= now_ms), None)
-                if bar is None or self._last_demo_bar.get(symbol) == bar.timestamp:
+                if bar is None:
                     continue
                 event_time = datetime.fromtimestamp((bar.timestamp + MS_15M) / 1000, timezone.utc).isoformat()
                 close_time = bar.timestamp + MS_15M
                 for position in positions:
-                    # Do not evaluate a newly opened trade against the same candle
-                    # that generated its entry; older trades on this symbol still advance.
+                    # Per-trade candle cursor: a pending OB position may already
+                    # have been managed in the pending-setup replay above.
+                    if self._last_demo_bar.get(position.trade_id) == bar.timestamp:
+                        continue
+                    # Do not evaluate a newly opened trade against its entry candle;
+                    # older trades on this symbol still advance independently.
                     if position.opened_at == event_time:
+                        self._last_demo_bar[position.trade_id] = bar.timestamp
                         continue
                     events = runtime.account.process_candle(
                         high=bar.high, low=bar.low, symbol=symbol,
@@ -557,7 +565,7 @@ class AutomaticScanner:
                         self._notify_pending_cancellations(symbol, close_time, cancelled_legs)
                     if events or cancelled_legs:
                         runtime.persist_demo_state()
-                self._last_demo_bar[symbol] = bar.timestamp
+                    self._last_demo_bar[position.trade_id] = bar.timestamp
             except Exception:
                 errors += 1
                 log.exception("Demo position management failed for %s", symbol)
