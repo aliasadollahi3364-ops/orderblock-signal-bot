@@ -399,7 +399,6 @@ class OrderBlockStrategy:
                     trendline_short_stop=stop
 
         # OB route: score threshold -> initial touch -> CHoCH/BOS -> OB retest -> candle confirmation.
-        consumed_obs=[]
         ob_tol=atr*cfg.retest_atr
         base_signals=[]
         for ob in (self.order_blocks if allow_entries else []):
@@ -441,7 +440,6 @@ class OrderBlockStrategy:
                     method="ORDER_BLOCK_SWEEP" if bull_sweep else "ORDER_BLOCK"
                     if not any(item.method==method for item in base_signals):
                         base_signals.append(self._signal("BUY",candle,atr,stop,method,idx,ob))
-                        consumed_obs.append(ob)
                         break
             if d==-1 and (bear_normal or bear_sweep) and bear_power and self.last_ph15 is not None:
                 ref=max(self.last_ph15,top,ob.sweep_extreme) if ob.sweep_extreme is not None else (max(self.last_ph15,top) if cfg.use_ob_boundary_sl else self.last_ph15)
@@ -450,7 +448,6 @@ class OrderBlockStrategy:
                     method="ORDER_BLOCK_SWEEP" if bear_sweep else "ORDER_BLOCK"
                     if not any(item.method==method for item in base_signals):
                         base_signals.append(self._signal("SELL",candle,atr,stop,method,idx,ob))
-                        consumed_obs.append(ob)
                         break
 
         # RSI gate mirrors Pine: active directional quality OB within 0.75 ATR
