@@ -675,6 +675,7 @@ def test_ordered_feed_suppresses_latest_entry_when_symbol_position_is_open(monke
     class FeedEngine:
         def __init__(self):
             self.entry_permissions = []
+            self.last_early_warning = None
 
         def on_4h_close(self, candle):
             pass
