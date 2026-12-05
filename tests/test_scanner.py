@@ -668,3 +668,30 @@ def test_closed_trade_summary_is_created_from_the_final_exit_only():
     assert summary["exit_type"] == "BREAK_EVEN_STOP"
     assert summary["outcome"] in {"WIN", "LOSS", "BREAKEVEN"}
     assert summary["realized_pnl"] == pytest.approx(position.realized_pnl)
+
+def test_ordered_feed_suppresses_latest_entry_when_symbol_position_is_open(monkeypatch):
+    from app.scanner import MS_15M, _ordered_feed
+
+    class FeedEngine:
+        def __init__(self):
+            self.entry_permissions = []
+
+        def on_4h_close(self, candle):
+            pass
+
+        def on_15m_close_all(self, candle, allow_entries=True):
+            self.entry_permissions.append((candle.timestamp, allow_entries))
+            return [candle.timestamp] if allow_entries else []
+
+    monkeypatch.setattr("app.scanner.time.time", lambda: 4 * MS_15M / 1000)
+    bars = [
+        Candle(0, 100, 101, 99, 100),
+        Candle(MS_15M, 100, 102, 99, 101),
+    ]
+    engine = FeedEngine()
+    signals, _ = _ordered_feed(
+        engine, [], bars, since_timestamp=0, position_open=True,
+    )
+
+    assert engine.entry_permissions == [(0, True), (MS_15M, False)]
+    assert signals == []
