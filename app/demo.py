@@ -215,7 +215,7 @@ class DemoAccount:
         if risk_reward < 2.0:
             raise ValueError("Three-target demo mode requires a final RR of at least 2.0.")
         margin = self.margin_per_trade
-        position = self.get_open_position(symbol)
+        position = self.get_open_position(symbol, "ORDER_BLOCK")
         if position is not None and not position.closed:
             allocated = self.margin_per_trade if position.margin_allocated is None else position.margin_allocated
             if position.side is not side or abs(position.initial_stop - stop) > max(entry, stop) * 1e-10:
