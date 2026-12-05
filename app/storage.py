@@ -50,12 +50,37 @@ class SQLiteStore:
                     balance REAL NOT NULL
                 )
             """)
-            db.execute("""
-                CREATE TABLE IF NOT EXISTS demo_positions (
-                    symbol TEXT PRIMARY KEY,
-                    payload TEXT NOT NULL
-                )
-            """)
+            position_columns = db.execute("PRAGMA table_info(demo_positions)").fetchall()
+            if position_columns and any(row["name"] == "symbol" and row["pk"] for row in position_columns):
+                legacy_rows = db.execute("SELECT symbol, payload FROM demo_positions").fetchall()
+                db.execute("ALTER TABLE demo_positions RENAME TO demo_positions_legacy")
+                db.execute("""
+                    CREATE TABLE demo_positions (
+                        trade_id TEXT PRIMARY KEY,
+                        symbol TEXT NOT NULL,
+                        payload TEXT NOT NULL
+                    )
+                """)
+                for row in legacy_rows:
+                    payload = json.loads(row["payload"])
+                    trade_id = str(payload.get("trade_id") or f"legacy-{row['symbol']}")
+                    payload["trade_id"] = trade_id
+                    payload.setdefault("method", "ORDER_BLOCK")
+                    payload.setdefault("signal_sources", [])
+                    db.execute(
+                        "INSERT INTO demo_positions(trade_id, symbol, payload) VALUES (?, ?, ?)",
+                        (trade_id, row["symbol"], json.dumps(payload, separators=(",", ":"))),
+                    )
+                db.execute("DROP TABLE demo_positions_legacy")
+            elif not position_columns:
+                db.execute("""
+                    CREATE TABLE demo_positions (
+                        trade_id TEXT PRIMARY KEY,
+                        symbol TEXT NOT NULL,
+                        payload TEXT NOT NULL
+                    )
+                """)
+            db.execute("CREATE INDEX IF NOT EXISTS idx_demo_positions_symbol ON demo_positions(symbol)")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS scanner_settings (
                     key TEXT PRIMARY KEY,
@@ -132,9 +157,9 @@ class SQLiteStore:
         ))
         db.execute("DELETE FROM demo_positions")
         db.executemany(
-            "INSERT INTO demo_positions(symbol, payload) VALUES (?, ?)",
-            [(symbol, json.dumps(SQLiteStore._position_payload(pos), separators=(",", ":")))
-             for symbol, pos in account.positions.items()],
+            "INSERT INTO demo_positions(trade_id, symbol, payload) VALUES (?, ?, ?)",
+            [(pos.trade_id, pos.symbol, json.dumps(SQLiteStore._position_payload(pos), separators=(",", ":")))
+             for pos in account.positions.values()],
         )
         db.execute("DELETE FROM demo_events")
         db.executemany(
@@ -308,8 +333,9 @@ class SQLiteStore:
             for item in db.execute("SELECT payload FROM demo_positions ORDER BY rowid"):
                 data = json.loads(item["payload"])
                 data["side"] = Side(data["side"])
+                data["signal_sources"] = tuple(data.get("signal_sources", ()))
                 position = DemoPosition(**data)
-                account.positions[position.symbol] = position
+                account.positions[position.trade_id] = position
             events = [
                 json.loads(item["payload"])
                 for item in db.execute("SELECT payload FROM demo_events ORDER BY id")
