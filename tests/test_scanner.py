@@ -696,3 +696,11 @@ def test_ordered_feed_suppresses_latest_entry_when_symbol_position_is_open(monke
 
     assert engine.entry_permissions == [(0, True), (MS_15M, False)]
     assert signals == []
+
+    # Without an open position, the latest confirmed candle remains actionable.
+    available_engine = FeedEngine()
+    available_signals, _ = _ordered_feed(
+        available_engine, [], bars, since_timestamp=0, position_open=False,
+    )
+    assert available_signals == [MS_15M]
+    assert available_engine.entry_permissions == [(0, True), (MS_15M, True)]
