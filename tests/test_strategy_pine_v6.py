@@ -140,3 +140,22 @@ def test_two_pivot_trendline_setup_waits_for_retest_and_expires_after_configured
     assert engine.on_15m_close(bar(4, 105.5, 106.0, 104.8, 105.6)) is None
     assert engine.on_15m_close(bar(5, 105.6, 106.2, 104.9, 105.8)) is None
     assert engine._long_pending is False
+
+def test_pine_confluence_configuration_matches_reference_defaults_and_modes():
+    cfg = StrategyConfig()
+    assert cfg.entry_mode == "ANY"
+    assert cfg.confluence_window == 12
+    assert cfg.full_confluence_risk_mult == 1.0
+    assert StrategyConfig(entry_mode="TWO").entry_mode == "TWO"
+    assert StrategyConfig(entry_mode="ALL").entry_mode == "ALL"
+
+
+def test_pine_confluence_configuration_rejects_invalid_values():
+    import pytest
+
+    with pytest.raises(ValueError):
+        StrategyConfig(entry_mode="SINGLE")
+    with pytest.raises(ValueError):
+        StrategyConfig(confluence_window=0)
+    with pytest.raises(ValueError):
+        StrategyConfig(full_confluence_risk_mult=3.5)

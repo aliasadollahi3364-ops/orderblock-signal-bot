@@ -3,7 +3,7 @@ Closed 4H/15m candles only; independent OB and trendline entry routes.
 """
 from __future__ import annotations
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Deque, Optional
 from app.rsi_bollinger import RSIBollingerEngine
 
@@ -53,12 +53,16 @@ class StrategyConfig:
     rsi_sl_mode:str="ATR"; rsi_atr_length:int=7
     rsi_atr_multiplier:float=1.5; rsi_fixed_sl_percent:float=.50
     rsi_risk_reward:float=2.5
+    entry_mode:str="ANY"
+    confluence_window:int=12
+    full_confluence_risk_mult:float=1.0
     def __post_init__(self):
         for key in ("pivot4","body_len","ob_search","max_stored_ob","ob_atr_len","ob_volume_length",
                     "pivot15","max_wait","atr_len","max_bars_since_touch","trendline_pullback_max_wait",
                     "trendline_max_pivot_gap_bars","trendline_max_pivot_age_bars",
                     "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback","max_divergence_lines",
-                    "rsi_engine_length","rsi_smooth_length","rsi_signal_length","rsi_bb_length","rsi_atr_length"):
+                    "rsi_engine_length","rsi_smooth_length","rsi_signal_length","rsi_bb_length","rsi_atr_length",
+                    "confluence_window"):
             if getattr(self,key)<1: raise ValueError(f"{key} must be positive")
         if self.min_tick<=0: raise ValueError("min_tick must be positive")
         if self.rsi_smooth_mode not in {"NONE","EMA","SMA","RMA"}: raise ValueError("Invalid RSI smoothing mode")
@@ -67,6 +71,8 @@ class StrategyConfig:
         if not 0<=self.rsi_extreme_low<self.rsi_extreme_high<=100: raise ValueError("Invalid RSI extreme levels")
         if self.rsi_ob_distance_atr<0 or self.rsi_atr_multiplier<=0 or self.rsi_fixed_sl_percent<=0: raise ValueError("Invalid RSI risk settings")
         if not 0.1<=self.rsi_risk_reward<=10.0: raise ValueError("rsi_risk_reward must be between 0.1 and 10")
+        if self.entry_mode not in {"ANY","TWO","ALL"}: raise ValueError("entry_mode must be ANY, TWO, or ALL")
+        if not 0.5<=self.full_confluence_risk_mult<=3.0: raise ValueError("full_confluence_risk_mult must be between 0.5 and 3.0")
 
 @dataclass
 class OrderBlock:
@@ -92,6 +98,9 @@ class Signal:
     risk_reward:float=2.5; volume_weighted_price:Optional[float]=None
     rsi_divergence:str="NONE"; rsi_value:Optional[float]=None; ob_score:Optional[float]=None
     divergence_lines:tuple[tuple[int,float,int,float,str], ...]=()
+    signal_count:int=1
+    risk_multiplier:float=1.0
+    signal_sources:tuple[str,...]=()
     @property
     def risk_distance(self): return abs(self.entry-self.stop)
     @property
@@ -135,6 +144,7 @@ class OrderBlockStrategy:
         self._divergence_lines=[]
         self._bullish_divergence_bar=self._bearish_divergence_bar=None
         self.rsi_engine=RSIBollingerEngine(self.cfg)
+        self._confluence_events={"BUY":{},"SELL":{}}
 
     @staticmethod
     def _pivot_high(bars,candidate,left,right):
@@ -270,7 +280,7 @@ class OrderBlockStrategy:
         signals=self.on_15m_close_all(candle)
         return signals[0] if signals else None
 
-    def on_15m_close_all(self,candle:Candle)->list[Signal]:
+    def on_15m_close_all(self,candle:Candle,allow_entries:bool=True)->list[Signal]:
         """Return every independently-qualified engine signal for this candle."""
         if self._last_15m_timestamp is not None and candle.timestamp<=self._last_15m_timestamp:
             raise ValueError("15m candles must be strictly chronological.")
@@ -291,7 +301,7 @@ class OrderBlockStrategy:
                 self.prev_pl15,self.prev_pl15_bar=self.last_pl15,self.last_pl15_bar
                 self.last_pl15,self.last_pl15_bar=bars[c].low,c
         self._last_15m_timestamp=candle.timestamp
-        if atr is None or atr<=0:return None
+        if atr is None or atr<=0:return []
         cfg=self.cfg;sma=self.sma200_4h
         # Trendline logic matches the revised Pine: two confirmed pivots,
         # directional slope, confirmed break, then a later retest + confirmation.
@@ -366,7 +376,7 @@ class OrderBlockStrategy:
                 sma_allowed=(not cfg.use_sma200_trendline_filter or (sma is not None and candle.close>sma))
                 stop=self._long_sl
                 stop_valid=stop is not None and stop<candle.close and candle.close-stop>=cfg.min_tick
-                if confirmed and zone is not None and sma_allowed and stop_valid:
+                if allow_entries and confirmed and zone is not None and sma_allowed and stop_valid:
                     trendline_long_signal=True
                     trendline_long_zone=zone
                     trendline_long_stop=stop
@@ -383,16 +393,15 @@ class OrderBlockStrategy:
                 sma_allowed=(not cfg.use_sma200_trendline_filter or (sma is not None and candle.close<sma))
                 stop=self._short_sl
                 stop_valid=stop is not None and stop>candle.close and stop-candle.close>=cfg.min_tick
-                if confirmed and zone is not None and sma_allowed and stop_valid:
+                if allow_entries and confirmed and zone is not None and sma_allowed and stop_valid:
                     trendline_short_signal=True
                     trendline_short_zone=zone
                     trendline_short_stop=stop
 
         # OB route: score threshold -> initial touch -> CHoCH/BOS -> OB retest -> candle confirmation.
-        consumed_obs=[]
         ob_tol=atr*cfg.retest_atr
         base_signals=[]
-        for ob in self.order_blocks:
+        for ob in (self.order_blocks if allow_entries else []):
             if not ob.active or ob.used or ob.score<cfg.min_ob_score:continue
             d,top,bottom=ob.direction,ob.top,ob.bottom
             if cfg.use_trend_filter and not ((d==1 and self.trend4h==1) or (d==-1 and self.trend4h==-1)):continue
@@ -431,7 +440,6 @@ class OrderBlockStrategy:
                     method="ORDER_BLOCK_SWEEP" if bull_sweep else "ORDER_BLOCK"
                     if not any(item.method==method for item in base_signals):
                         base_signals.append(self._signal("BUY",candle,atr,stop,method,idx,ob))
-                        consumed_obs.append(ob)
                         break
             if d==-1 and (bear_normal or bear_sweep) and bear_power and self.last_ph15 is not None:
                 ref=max(self.last_ph15,top,ob.sweep_extreme) if ob.sweep_extreme is not None else (max(self.last_ph15,top) if cfg.use_ob_boundary_sl else self.last_ph15)
@@ -440,14 +448,13 @@ class OrderBlockStrategy:
                     method="ORDER_BLOCK_SWEEP" if bear_sweep else "ORDER_BLOCK"
                     if not any(item.method==method for item in base_signals):
                         base_signals.append(self._signal("SELL",candle,atr,stop,method,idx,ob))
-                        consumed_obs.append(ob)
                         break
 
         # RSI gate mirrors Pine: active directional quality OB within 0.75 ATR
         # and the same confirmed 4H SMA200 filter. A valid RSI trigger is consumed
         # even when a higher-priority OB/trendline signal wins this candle.
         rsi_signal=None
-        if rsi_candidate is not None:
+        if allow_entries and rsi_candidate is not None:
             direction=1 if rsi_candidate.side=="BUY" else -1
             candidates=[]
             allowed_gap=atr*cfg.rsi_ob_distance_atr
@@ -469,18 +476,90 @@ class OrderBlockStrategy:
                     risk_reward=cfg.risk_reward,rsi_value=rsi_candidate.rsi)
                 self.rsi_engine.consume_candidate(rsi_candidate.side)
 
-        # Pine priority: the OB route wins; otherwise trendline; otherwise RSI.
-        signals=list(base_signals)
-        if not signals and trendline_long_signal and trendline_long_stop is not None:
-            signals.append(self._signal("BUY",candle,atr,trendline_long_stop,"TRENDLINE",idx))
-            self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
-        elif not signals and trendline_short_signal and trendline_short_stop is not None:
-            signals.append(self._signal("SELL",candle,atr,trendline_short_stop,"TRENDLINE",idx))
-            self._short_pending,self._short_level,self._short_break_bar,self._short_sl,self._short_ob=False,None,None,None,None
-        if not signals and rsi_signal is not None:
-            signals.append(rsi_signal)
+        # Keep the latest qualified event from each source and direction, matching
+        # the Pine confluence window. Position-open candles do not create or retain
+        # entry candidates, but all market/indicator state above continues updating.
+        ob_signal=base_signals[0] if base_signals else None
+        tl_signal=None
+        if trendline_long_signal and trendline_long_stop is not None:
+            tl_signal=self._signal("BUY",candle,atr,trendline_long_stop,"TRENDLINE",idx)
+        elif trendline_short_signal and trendline_short_stop is not None:
+            tl_signal=self._signal("SELL",candle,atr,trendline_short_stop,"TRENDLINE",idx)
 
-        # Only an OB-route entry consumes its order block.
-        for zone in consumed_obs:
-            zone.used=True
+        raw_sources={"OB":ob_signal,"TL":tl_signal,"RSI":rsi_signal}
+        if allow_entries:
+            for source,candidate in raw_sources.items():
+                if candidate is not None:
+                    self._confluence_events[candidate.side][source]=(idx,candidate)
+            for side in ("BUY","SELL"):
+                expired=[source for source,(bar_index,_) in self._confluence_events[side].items()
+                         if idx-bar_index>cfg.confluence_window]
+                for source in expired:
+                    del self._confluence_events[side][source]
+        else:
+            self._confluence_events={"BUY":{},"SELL":{}}
+
+        signals=[]
+        selected_source=None
+        if allow_entries and cfg.entry_mode=="ANY":
+            # Pine default: independent routes, with OB > trendline > RSI priority.
+            chosen=ob_signal or tl_signal or rsi_signal
+            if chosen is not None:
+                selected_source=("OB" if ob_signal is not None else
+                                 "TL" if tl_signal is not None else "RSI")
+                active=self._confluence_events[chosen.side]
+                source_names=tuple(source for source in ("OB","TL","RSI") if source in active)
+                count=len(source_names)
+                signals=[replace(chosen,signal_count=count or 1,
+                                 risk_multiplier=cfg.full_confluence_risk_mult if count>=3 else 1.0,
+                                 signal_sources=source_names or (selected_source,))]
+        elif allow_entries:
+            required=3 if cfg.entry_mode=="ALL" else 2
+            long_events=self._confluence_events["BUY"]
+            short_events=self._confluence_events["SELL"]
+            long_names=tuple(source for source in ("OB","TL","RSI") if source in long_events)
+            short_names=tuple(source for source in ("OB","TL","RSI") if source in short_events)
+            side=None
+            active_names=()
+            active_events={}
+            if len(long_names)>=required and len(short_names)<required:
+                side,active_names,active_events="BUY",long_names,long_events
+            elif len(short_names)>=required and len(long_names)<required:
+                side,active_names,active_events="SELL",short_names,short_events
+
+            if side is not None:
+                entry=candle.close+(2*cfg.min_tick if side=="BUY" else -2*cfg.min_tick)
+                for source in ("OB","TL","RSI"):
+                    if source not in active_events:
+                        continue
+                    stored=active_events[source][1]
+                    stop=(candle.close-atr*cfg.rsi_atr_multiplier if side=="BUY" else
+                          candle.close+atr*cfg.rsi_atr_multiplier) if source=="RSI" else stored.stop
+                    valid_stop=(stop<candle.close if side=="BUY" else stop>candle.close)
+                    if not valid_stop or abs(candle.close-stop)<cfg.min_tick:
+                        continue
+                    selected_source=source
+                    method={"OB":stored.method,"TL":"TRENDLINE","RSI":"RSI_BOLLINGER"}[source]
+                    signals=[replace(stored,timestamp=candle.timestamp,entry=entry,stop=stop,
+                                     atr=atr,method=method,signal_count=len(active_names),
+                                     risk_multiplier=cfg.full_confluence_risk_mult if len(active_names)>=3 else 1.0,
+                                     signal_sources=active_names)]
+                    break
+
+        if signals:
+            chosen=signals[0]
+            if chosen.method in {"ORDER_BLOCK","ORDER_BLOCK_SWEEP"} and chosen.ob_time is not None:
+                for zone in self.order_blocks:
+                    if (zone.origin_time==chosen.ob_time and zone.top==chosen.ob_top
+                            and zone.bottom==chosen.ob_bottom):
+                        zone.used=True
+                        break
+            if (selected_source=="TL" or
+                    (cfg.entry_mode!="ANY" and "TL" in chosen.signal_sources)):
+                if chosen.side=="BUY":
+                    self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
+                else:
+                    self._short_pending,self._short_level,self._short_break_bar,self._short_sl,self._short_ob=False,None,None,None,None
+            # Pine clears all remembered source bars after a completed entry signal.
+            self._confluence_events={"BUY":{},"SELL":{}}
         return signals

@@ -372,11 +372,18 @@ STRATEGY_NUMBER_SETTINGS = {
     "rsi_extreme_low": ("اشباع فروش شدید RSI", 0, 40),
     "rsi_ob_distance_atr": ("فاصله مجاز RSI تا OB برحسب ATR", 0.05, 3.0),
     "rsi_atr_multiplier": ("ضریب ATR حدضرر RSI", 0.1, 10.0),
+    "confluence_window": ("پنجره هم‌پوشانی سیگنال‌ها (کندل ۱۵ دقیقه)", 1, 100),
+    "full_confluence_risk_mult": ("ضریب ریسک در هم‌گرایی هر سه سیگنال", 0.5, 3.0),
 }
 STRATEGY_CHOICE_SETTINGS = {
     "rsi_smooth_mode": {
         "none": "NONE", "بدون هموارسازی": "NONE",
         "ema": "EMA", "sma": "SMA", "rma": "RMA",
+    },
+    "entry_mode": {
+        "any": "ANY", "هر یک": "ANY",
+        "two": "TWO", "دو سیگنال": "TWO",
+        "all": "ALL", "هر سه": "ALL",
     },
 }
 
@@ -387,6 +394,8 @@ def _strategy_settings_text() -> str:
         lines.append(f"{label}: {'روشن' if getattr(cfg, key) else 'خاموش'}")
     lines += [
         f"ریسک هر معامله: {cfg.risk_percent:g}٪",
+        f"حالت هم‌گرایی: {cfg.entry_mode} | پنجره: {cfg.confluence_window} کندل ۱۵ دقیقه",
+        f"ضریب ریسک در هم‌گرایی سه‌گانه: {cfg.full_confluence_risk_mult:g}x",
         f"هدف نهایی تمام مسیرها: {cfg.risk_reward:g}R",
         f"فاصله حدضرر ATR: {cfg.sl_buffer_atr:g}",
         f"حداکثر کندل از لمس OB: {cfg.max_bars_since_touch}",
@@ -409,10 +418,13 @@ def _strategy_settings_text() -> str:
         "/strategy enable_trendline_signals on یا off",
         "/strategy enable_rsi_engine on یا off",
         "/strategy rsi_smooth_mode ema|sma|rma|none",
+        "/strategy entry_mode any|two|all",
         "تغییر عددی:",
         "/strategy risk_percent 1.0",
         "/strategy risk_reward 2.5",
         "/strategy rsi_atr_multiplier 1.5",
+        "/strategy confluence_window 12",
+        "/strategy full_confluence_risk_mult 1.0",
         "نام گزینه‌ها را دقیقاً مانند نمونه وارد کن.",
         "تنظیمات در SQLite ذخیره می‌شوند و بعد از راه‌اندازی مجدد باقی می‌مانند.",
         "ورود مستقیم با یک هدف نهایی مطابق Pine؛ حساب دمو و معاملات واقعی خاموش است.",
@@ -447,6 +459,7 @@ async def strategy_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 "max_bars_since_touch", "trendline_pullback_max_wait", "min_ob_score",
                 "atr_len", "max_divergence_lines", "rsi_engine_length", "rsi_smooth_length",
                 "rsi_bb_length", "rsi_extreme_high", "rsi_extreme_low",
+                "confluence_window",
             }
             if key in integer_keys:
                 if not value.is_integer():
