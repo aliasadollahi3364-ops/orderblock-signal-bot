@@ -150,7 +150,7 @@ async def open_positions(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     lines = ["📂 معاملات باز دمو:"]
     for p in positions:
         lines.append(
-            f"{p.symbol} | {p.side.value}\n"
+            f"{p.symbol} | {p.side.value} | {p.method}\n"
             f"ورود: {format_price(p.entry)}\nحد ضرر: {format_price(p.stop)}\n"
             f"TP1: {format_price(p.tp1)}\nTP2: {format_price(p.tp2)}\nTP3: {format_price(p.tp3)}"
             + (("\n" + rate_source_line()) if rate_source_line() else "")
@@ -180,18 +180,18 @@ def _performance_lines(label: str, pnls: list[float]) -> list[str]:
 def _main_closed_pnls() -> list[float]:
     events = runtime.closed_trade_events
     summaries = [e for e in events if e.get("type") == "POSITION_CLOSED"]
-    known = {(e.get("symbol"), e.get("time")) for e in summaries}
+    known_trade_ids = {e.get("trade_id") for e in summaries if e.get("trade_id")}
+    known_legacy = {(e.get("symbol"), e.get("time")) for e in summaries if not e.get("trade_id")}
     terminal = {"TP", "TP3", "STOP", "BREAK_EVEN_STOP", "TP1_TRAILING_STOP"}
-    legacy = [e for e in events if e.get("type") in terminal
-              and (e.get("symbol"), e.get("time")) not in known]
+    legacy = [
+        e for e in events if e.get("type") in terminal
+        and (e.get("trade_id") not in known_trade_ids if e.get("trade_id")
+             else (e.get("symbol"), e.get("time")) not in known_legacy)
+    ]
     pnls = [float(e.get("realized_pnl", 0.0)) for e in summaries + legacy]
+    recorded_trade_ids = known_trade_ids | {e.get("trade_id") for e in legacy if e.get("trade_id")}
     for position in runtime.account.positions.values():
-        if position.closed and not any(
-            e.get("symbol") == position.symbol and e.get("opened_at") == position.opened_at
-            for e in summaries
-        ) and not any(
-            e.get("symbol") == position.symbol and e.get("time") for e in legacy
-        ):
+        if position.closed and position.trade_id not in recorded_trade_ids:
             pnls.append(float(position.realized_pnl))
     return pnls
 
@@ -234,7 +234,7 @@ async def trade_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     for p in positions[:20]:
         state = "باز" if not p.closed else ("سود" if p.realized_pnl > 0 else "زیان" if p.realized_pnl < 0 else "سربه‌سر")
         lines.append(
-            f"\n{p.symbol} | {p.side.value} | {state}\n"
+            f"\n{p.symbol} | {p.side.value} | {p.method} | {state}\n"
             f"ورود: {format_price(p.entry)}\nحدضرر اولیه: {format_price(p.initial_stop)}\n"
             f"TP1: {format_price(p.tp1)}\nTP2: {format_price(p.tp2)}\nTP3: {format_price(p.tp3)}\n"
             + ((rate_source_line() + "\n") if rate_source_line() else "")

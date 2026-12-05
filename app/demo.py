@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from datetime import datetime, timezone
 from typing import Optional
+from uuid import uuid4
 
 
 class Side(str, Enum):
@@ -34,10 +35,38 @@ class DemoPosition:
     margin_allocated: float | None = None
     legs: list[dict] = field(default_factory=list)
     single_target: bool = False
+    trade_id: str = field(default_factory=lambda: uuid4().hex)
+    method: str = "ORDER_BLOCK"
+    signal_sources: tuple[str, ...] = ()
 
     @property
     def risk_distance(self) -> float:
         return abs(self.entry - self.initial_stop)
+
+
+class PositionBook(dict):
+    """Trade-ID keyed ledger with legacy symbol lookup compatibility."""
+
+    def _by_symbol(self, symbol: str):
+        matches = [p for p in self.values() if p.symbol == symbol]
+        if not matches:
+            raise KeyError(symbol)
+        active = [p for p in matches if not p.closed]
+        return (active or matches)[-1]
+
+    def __getitem__(self, key):
+        try:
+            return super().__getitem__(key)
+        except KeyError:
+            if isinstance(key, str):
+                return self._by_symbol(key)
+            raise
+
+    def get(self, key, default=None):
+        try:
+            return self[key]
+        except KeyError:
+            return default
 
 
 @dataclass
@@ -47,7 +76,7 @@ class DemoAccount:
     leverage: float = 5.0
     fee_rate: float = 0.0005
     balance: Optional[float] = None
-    positions: dict[str, DemoPosition] = field(default_factory=dict)
+    positions: dict[str, DemoPosition] = field(default_factory=PositionBook)
 
     def __post_init__(self) -> None:
         if self.balance is None:
@@ -56,6 +85,38 @@ class DemoAccount:
             raise ValueError("Demo balance, margin and leverage must be positive.")
         if self.fee_rate < 0:
             raise ValueError("Fee rate cannot be negative.")
+        if not isinstance(self.positions, PositionBook):
+            self.positions = PositionBook(self.positions)
+
+    def positions_for_symbol(self, symbol: str, *, open_only: bool = False) -> list[DemoPosition]:
+        return [
+            p for p in self.positions.values()
+            if p.symbol == symbol and (not open_only or not p.closed)
+        ]
+
+    @staticmethod
+    def _source_keys(method: str, signal_sources=()) -> set[str]:
+        if signal_sources:
+            return {str(source).upper() for source in signal_sources}
+        method = str(method).upper()
+        if method in {"ORDER_BLOCK", "ORDER_BLOCK_SWEEP", "OB"}:
+            return {"OB"}
+        if method in {"TRENDLINE", "TL"}:
+            return {"TL"}
+        if method in {"RSI_BOLLINGER", "RSI"}:
+            return {"RSI"}
+        return {method}
+
+    def can_open_signal(self, symbol: str, side: Side, method: str, signal_sources=()) -> bool:
+        sources = self._source_keys(method, signal_sources)
+        active = self.positions_for_symbol(symbol, open_only=True)
+        if any(position.side is not side for position in active):
+            return False
+        for position in active:
+            occupied = self._source_keys(position.method, position.signal_sources)
+            if sources & occupied:
+                return False
+        return True
 
     @property
     def notional(self) -> float:
@@ -81,10 +142,11 @@ class DemoAccount:
 
     def open_position(self, symbol: str, side: Side, entry: float, stop: float,
                       opened_at: str | None = None, risk_percent: float | None = None,
-                      risk_reward: float | None = None) -> DemoPosition:
+                      risk_reward: float | None = None, method: str = "ORDER_BLOCK",
+                      signal_sources=()) -> DemoPosition:
         """Open either a legacy fixed-margin position or a Pine-style risk-sized position."""
-        if symbol in self.positions and not self.positions[symbol].closed:
-            raise ValueError(f"An open demo position already exists for {symbol}.")
+        if not self.can_open_signal(symbol, side, method, signal_sources):
+            raise ValueError(f"An open same-source or opposite-direction trade already exists for {symbol}.")
         if entry <= 0 or stop <= 0:
             raise ValueError("Entry and stop must be positive.")
         if side is Side.LONG and stop >= entry:
@@ -138,8 +200,9 @@ class DemoAccount:
             tp1=targets[0], tp2=targets[1], tp3=targets[2],
             opened_at=opened_at or datetime.now(timezone.utc).isoformat(),
             margin_allocated=margin, single_target=single_target,
+            method=method, signal_sources=tuple(signal_sources),
         )
-        self.positions[symbol] = position
+        self.positions[position.trade_id] = position
         return position
     def add_limit_fill(self, symbol: str, side: Side, entry: float, stop: float, opened_at: str | None = None, leg_number: int = 1, risk_reward: float = 3.0) -> DemoPosition:
         """Add one configured-margin simulated fill to a single aggregated position."""
@@ -152,7 +215,7 @@ class DemoAccount:
         if risk_reward < 2.0:
             raise ValueError("Three-target demo mode requires a final RR of at least 2.0.")
         margin = self.margin_per_trade
-        position = self.positions.get(symbol)
+        position = self.get_open_position(symbol, "ORDER_BLOCK")
         if position is not None and not position.closed:
             allocated = self.margin_per_trade if position.margin_allocated is None else position.margin_allocated
             if position.side is not side or abs(position.initial_stop - stop) > max(entry, stop) * 1e-10:
@@ -218,8 +281,18 @@ class DemoAccount:
                 "tp1_done": False, "tp2_done": False, "tp3_done": False,
             }],
         )
-        self.positions[symbol] = position
+        self.positions[position.trade_id] = position
         return position
+    def get_open_position(self, symbol: str, method: str | None = None) -> Optional[DemoPosition]:
+        candidates = self.positions_for_symbol(symbol, open_only=True)
+        if method is not None:
+            wanted = self._source_keys(method)
+            candidates = [
+                p for p in candidates
+                if wanted & self._source_keys(p.method, p.signal_sources)
+            ]
+        return candidates[-1] if candidates else None
+
     def _close_fraction(self, pos: DemoPosition, fraction: float, price: float) -> float:
         qty = min(pos.quantity_initial * fraction, pos.quantity_remaining)
         if qty <= 0:
@@ -289,6 +362,7 @@ class DemoAccount:
         return events
 
     def process_candle(self, high: float, low: float, symbol: Optional[str] = None, *,
+                       trade_id: str | None = None,
                        allow_targets: bool = True) -> list[dict[str, float | str]]:
         """Process a completed OHLC range; stops win ambiguous bars.
 
@@ -302,8 +376,13 @@ class DemoAccount:
             if len(active) != 1:
                 raise ValueError("Pass symbol when zero or multiple demo positions are open.")
             pos = active[0]
+        elif trade_id is not None:
+            pos = self.positions.get(trade_id)
         else:
-            pos = self.positions.get(symbol)
+            matches = self.positions_for_symbol(symbol, open_only=True)
+            if len(matches) > 1:
+                raise ValueError("Pass trade_id when multiple positions are open for this symbol.")
+            pos = matches[0] if matches else None
         if pos is None or pos.closed:
             return []
         if pos.legs:
@@ -364,7 +443,7 @@ class DemoAccount:
 
     def unrealized_pnl(self, mark_price: float, symbol: Optional[str] = None) -> float:
         if symbol is not None:
-            selected = [self.positions[symbol]] if symbol in self.positions else []
+            selected = self.positions_for_symbol(symbol)
         else:
             selected = self.open_positions
             if len(selected) > 1:

@@ -51,8 +51,11 @@ def account():
 def positions():
     return [
         {
+            "trade_id": p.trade_id,
             "symbol": p.symbol,
             "side": p.side.value,
+            "method": p.method,
+            "signal_sources": list(p.signal_sources),
             "entry": p.entry,
             "stop": p.stop,
             "initial_stop": p.initial_stop,
