@@ -185,11 +185,8 @@ async def run_crypto_scanner(settings: Settings) -> None:
         )
 
     def on_signal(signal) -> None:
-        # Notify every independent engine signal; demo allows one open position per symbol.
-        existing = runtime.account.positions.get(signal.symbol)
-        position = None
-        if existing is None or existing.closed:
-            position = open_demo_from_signal(signal)
+        # Each source may own one independent same-direction demo trade per symbol.
+        position = open_demo_from_signal(signal)
         entry = position.entry if position is not None else signal.entry
         stop = position.stop if position is not None else signal.stop
         direction = 1 if signal.side == "BUY" else -1
@@ -210,10 +207,8 @@ async def run_crypto_scanner(settings: Settings) -> None:
             + (f"امتیاز اعتبار OB: {signal.ob_score:g}/100\n" if signal.ob_score is not None else "")
             + f"زمان: {datetime.fromtimestamp((signal.timestamp + 15 * 60 * 1000) / 1000, timezone.utc).isoformat()}\n"
             + f"واگرایی RSI: {signal.rsi_divergence} | RSI: {signal.rsi_value}\n"
-            + ("معامله در حساب دمو ثبت شد." if position is not None else
-               ("سیگنال ارسال شد؛ به‌دلیل باز بودن پوزیشن همین نماد، معامله دمو‌ی جداگانه ثبت نشد."
-                if existing is not None and not existing.closed else
-                "سیگنال صادر شد؛ ثبت دمو به دلیل محدودیت موجودی/مارجین انجام نشد."))
+            + ("معامله مستقل در حساب دمو ثبت شد." if position is not None else
+               "سیگنال صادر شد؛ معامله دمو به دلیل اشغال همان منبع سیگنال، معامله مخالف یا محدودیت موجودی/مارجین ثبت نشد.")
             + "\nفقط حساب دمو؛ بدون سفارش واقعی."
         )
         if bot is not None:
