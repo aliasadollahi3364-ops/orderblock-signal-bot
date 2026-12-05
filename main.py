@@ -356,9 +356,9 @@ async def run_gold_signal_scanner(settings: Settings) -> None:
                         intrinsic_18k = market.ounce_usd * market.usd_toman * 0.75 / 31.1034768
                         bubble_price_toman = market.price_toman - intrinsic_18k
                     bubble_line = (
-                        f"حباب طلای ۱۸ عیار: {format_toman(bubble_price_toman)}"
+                        f"قیمت طلای ۱۸ عیار بدون حباب: {format_toman(market.price_toman - bubble_price_toman)}"
                         if bubble_price_toman is not None else
-                        "حباب طلای ۱۸ عیار: داده در دسترس نیست"
+                        "قیمت طلای ۱۸ عیار بدون حباب: داده در دسترس نیست"
                     )
                     price_report = (
                         "🥇 گزارش دوره‌ای قیمت طلای ۱۸ عیار\n"
