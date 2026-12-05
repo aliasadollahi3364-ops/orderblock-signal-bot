@@ -554,7 +554,8 @@ class OrderBlockStrategy:
                             and zone.bottom==chosen.ob_bottom):
                         zone.used=True
                         break
-            if selected_source=="TL":
+            if (selected_source=="TL" or
+                    (cfg.entry_mode!="ANY" and "TL" in chosen.signal_sources)):
                 if chosen.side=="BUY":
                     self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
                 else:
