@@ -74,32 +74,28 @@ def test_two_limit_fills_use_one_average_entry_and_shared_targets():
     assert position.stop == pytest.approx(expected_entry)
     assert position.quantity_remaining == pytest.approx(position.quantity_initial)
 
-def test_pine_risk_sized_entry_uses_three_staged_bot_targets():
+def test_pine_risk_sized_entry_uses_one_final_target():
     account = DemoAccount(fee_rate=0)
     position = account.open_position(
         "BTC/USDT", Side.LONG, 100.0, 98.0,
         risk_percent=1.0, risk_reward=2.5,
     )
 
-    # 1% of 100 USDT is 1 USDT risk; 2 USDT price risk gives 0.5 BTC.
     assert position.quantity_initial == pytest.approx(0.5)
     assert account.margin_used == pytest.approx(10.0)
-    assert position.tp1 == pytest.approx(102.0)
-    assert position.tp2 == pytest.approx(104.0)
     assert position.tp3 == pytest.approx(105.0)
-    assert position.single_target is False
+    assert position.single_target is True
 
+    # 1R and 2R are not partial exits in the Pine reference.
     events = account.process_candle(high=102.1, low=101.0, symbol="BTC/USDT")
-    assert [event["type"] for event in events] == ["TP1"]
+    assert events == []
     assert position.closed is False
-    assert position.quantity_remaining == pytest.approx(position.quantity_initial * 0.67)
-    assert position.realized_pnl == pytest.approx(0.33)
+    assert position.quantity_remaining == pytest.approx(position.quantity_initial)
 
     events = account.process_candle(high=104.1, low=102.5, symbol="BTC/USDT")
-    assert [event["type"] for event in events] == ["TP2"]
+    assert events == []
     assert position.closed is False
-    assert position.quantity_remaining == pytest.approx(position.quantity_initial * 0.34)
-    assert position.realized_pnl == pytest.approx(0.99)
+    assert position.quantity_remaining == pytest.approx(position.quantity_initial)
 
     events = account.process_candle(high=105.1, low=104.1, symbol="BTC/USDT")
     assert [event["type"] for event in events] == ["TP3"]
@@ -132,19 +128,17 @@ def test_targets_close_33_percent_each_and_advance_one_stage_per_bar():
     assert position.tp3 == pytest.approx(105.0)
 
 
-def test_pine_risk_sized_short_uses_three_targets_below_entry():
+def test_pine_risk_sized_short_uses_one_final_target_below_entry():
     account = DemoAccount(fee_rate=0)
     position = account.open_position(
         "ETH/USDT", Side.SHORT, 100.0, 102.0,
         risk_percent=1.0, risk_reward=2.5,
     )
-    assert position.tp1 == pytest.approx(98.0)
-    assert position.tp2 == pytest.approx(96.0)
     assert position.tp3 == pytest.approx(95.0)
-    assert position.single_target is False
+    assert position.single_target is True
 
 
-def test_short_pine_targets_close_33_percent_at_tp1_and_tp2_then_remainder_at_tp3():
+def test_pine_risk_sized_short_closes_all_only_at_final_target():
     account = DemoAccount(fee_rate=0)
     position = account.open_position(
         "ETH/USDT", Side.SHORT, 100.0, 102.0,
@@ -153,40 +147,31 @@ def test_short_pine_targets_close_33_percent_at_tp1_and_tp2_then_remainder_at_tp
     assert position.quantity_initial == pytest.approx(0.5)
 
     events = account.process_candle(high=99.0, low=98.0, symbol="ETH/USDT")
-    assert [event["type"] for event in events] == ["TP1"]
-    assert position.quantity_remaining == pytest.approx(0.335)
-    assert position.realized_pnl == pytest.approx(0.33)
-    assert position.stop == pytest.approx(100.0)
+    assert events == []
+    assert position.quantity_remaining == pytest.approx(0.5)
+    assert position.closed is False
 
     events = account.process_candle(high=97.5, low=96.0, symbol="ETH/USDT")
-    assert [event["type"] for event in events] == ["TP2"]
-    assert position.quantity_remaining == pytest.approx(0.17)
-    assert position.realized_pnl == pytest.approx(0.99)
-    assert position.stop == pytest.approx(98.0)
+    assert events == []
+    assert position.quantity_remaining == pytest.approx(0.5)
+    assert position.closed is False
 
     events = account.process_candle(high=95.5, low=95.0, symbol="ETH/USDT")
     assert [event["type"] for event in events] == ["TP3"]
     assert position.closed is True
     assert position.quantity_remaining == pytest.approx(0.0)
-    assert position.realized_pnl == pytest.approx(1.84)
 
 
-def test_break_even_stop_after_tp1_closes_only_the_remaining_67_percent():
+def test_pine_risk_sized_trade_does_not_move_stop_at_informational_1r_level():
     account = DemoAccount(fee_rate=0)
     position = account.open_position(
         "BTC/USDT", Side.LONG, 100.0, 98.0,
         risk_percent=1.0, risk_reward=2.5,
     )
-
     events = account.process_candle(high=102.1, low=101.0, symbol="BTC/USDT")
-    assert [event["type"] for event in events] == ["TP1"]
-    assert position.quantity_remaining == pytest.approx(0.335)
-
-    events = account.process_candle(high=101.0, low=99.5, symbol="BTC/USDT")
-    assert [event["type"] for event in events] == ["BREAK_EVEN_STOP"]
-    assert position.closed is True
-    assert position.quantity_remaining == pytest.approx(0.0)
-    assert position.realized_pnl == pytest.approx(0.33)
+    assert events == []
+    assert position.stop == pytest.approx(98.0)
+    assert position.closed is False
 
 
 def test_pine_risk_reward_accepts_the_full_input_range():
