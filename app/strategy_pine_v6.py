@@ -78,8 +78,7 @@ class StrategyConfig:
 @dataclass
 class OrderBlock:
     direction:int; top:float; bottom:float; origin_time:int; score:float
-    active:bool=True; used:bool=False; touched:bool=False; touch_bar:Optional[int]=None
-    has_choch:bool=False; choch_level:Optional[float]=None; choch_bar:Optional[int]=None
+    active:bool=True; used:bool=False
     reversal_pending:bool=False; reversal_level:Optional[float]=None
     reversal_bar:Optional[int]=None; reversal_extreme:Optional[float]=None
 
