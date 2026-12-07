@@ -42,9 +42,9 @@ class StrategyConfig:
     risk_percent:float=1.; risk_reward:float=2.5; sl_buffer_atr:float=2.
     use_ob_boundary_sl:bool=True; use_trailing_stop:bool=False; trailing_atr_mult:float=1.5
     sma_length:int=200; use_sma200_filter:bool=True; min_tick:float=1e-8
-    enable_rsi_divergence:bool=True; rsi_length:int=14
+    enable_rsi_divergence:bool=False; rsi_length:int=14
     divergence_pivot_length:int=5; rsi_divergence_lookback:int=20; max_divergence_lines:int=30
-    enable_rsi_engine:bool=True; rsi_engine_length:int=14
+    enable_rsi_engine:bool=False; rsi_engine_length:int=14
     rsi_smooth_mode:str="EMA"; rsi_smooth_length:int=5
     rsi_signal_mode:str="EMA"; rsi_signal_length:int=9; rsi_bb_length:int=20
     rsi_extreme_high:int=69; rsi_extreme_low:int=23
