@@ -120,7 +120,9 @@ def test_targets_close_33_percent_each_and_advance_one_stage_per_bar():
     assert [event["type"] for event in events] == ["TP2"]
     assert position.tp2_done is True
     assert position.quantity_remaining == pytest.approx(position.quantity_initial * 0.34)
-    assert position.realized_pnl == pytest.approx(0.99)
+    # 33% of the original quantity closes at 2R: 0.0825 × $4 = $0.33.
+    # Together with the first 1R partial ($0.165), realized PnL is $0.495.
+    assert position.realized_pnl == pytest.approx(0.495)
     assert position.stop == pytest.approx(102.0)
     assert position.tp3 == pytest.approx(105.0)
 
