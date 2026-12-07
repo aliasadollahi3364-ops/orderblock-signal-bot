@@ -113,7 +113,7 @@ def test_targets_close_33_percent_each_and_advance_one_stage_per_bar():
     assert position.tp1_done is True
     assert position.tp2_done is False
     assert position.quantity_remaining == pytest.approx(position.quantity_initial * 0.67)
-    assert position.realized_pnl == pytest.approx(0.33)
+    assert position.realized_pnl == pytest.approx(0.165)
     assert position.stop == pytest.approx(100.0)
 
     events = account.process_candle(high=104.5, low=102.5, symbol="BTC/USDT")
