@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, replace
 from typing import Deque, Optional
-from app.rsi_bollinger import RSIBollingerEngine
 
 @dataclass(frozen=True)
 class Candle:
@@ -28,6 +27,7 @@ class StrategyConfig:
     min_break_atr:float=.10; max_ob_candle_range_atr:float=2.50
     min_ob_score:int=70; ob_volume_length:int=20
     pivot15:int=3; max_wait:int=17; atr_len:int=7
+    reversal_setup_max_wait:int=8; pin_wick_body_ratio:float=2.0
     use_trend_filter:bool=True; require_ob_touch:bool=True; use_touch_freshness:bool=True
     max_bars_since_touch:int=14; use_choch_strength:bool=True; min_choch_body_atr:float=.85
     retest_atr:float=.15; use_confirm_strength:bool=True; min_confirm_body_atr:float=.20
@@ -58,13 +58,14 @@ class StrategyConfig:
     full_confluence_risk_mult:float=1.0
     def __post_init__(self):
         for key in ("pivot4","body_len","ob_search","max_stored_ob","ob_atr_len","ob_volume_length",
-                    "pivot15","max_wait","atr_len","max_bars_since_touch","trendline_pullback_max_wait",
+                    "pivot15","max_wait","atr_len","reversal_setup_max_wait","max_bars_since_touch","trendline_pullback_max_wait",
                     "trendline_max_pivot_gap_bars","trendline_max_pivot_age_bars",
                     "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback","max_divergence_lines",
                     "rsi_engine_length","rsi_smooth_length","rsi_signal_length","rsi_bb_length","rsi_atr_length",
                     "confluence_window"):
             if getattr(self,key)<1: raise ValueError(f"{key} must be positive")
         if self.min_tick<=0: raise ValueError("min_tick must be positive")
+        if self.pin_wick_body_ratio<1.0: raise ValueError("pin_wick_body_ratio must be at least 1.0")
         if self.rsi_smooth_mode not in {"NONE","EMA","SMA","RMA"}: raise ValueError("Invalid RSI smoothing mode")
         if self.rsi_signal_mode not in {"EMA","SMA","RMA"}: raise ValueError("Invalid RSI signal mode")
         if self.rsi_sl_mode not in {"SIGNAL_CANDLE","ATR","FIXED_PERCENT"}: raise ValueError("Invalid RSI stop mode")
@@ -79,8 +80,8 @@ class OrderBlock:
     direction:int; top:float; bottom:float; origin_time:int; score:float
     active:bool=True; used:bool=False; touched:bool=False; touch_bar:Optional[int]=None
     has_choch:bool=False; choch_level:Optional[float]=None; choch_bar:Optional[int]=None
-    retest_bar:Optional[int]=None; sweep_bar:Optional[int]=None
-    sweep_extreme:Optional[float]=None; sweep_confirm_level:Optional[float]=None
+    reversal_pending:bool=False; reversal_level:Optional[float]=None
+    reversal_bar:Optional[int]=None; reversal_extreme:Optional[float]=None
 
 @dataclass(frozen=True)
 class EarlyWarning:
@@ -143,7 +144,6 @@ class OrderBlockStrategy:
         self._previous_divergence_low_time=self._previous_divergence_high_time=None
         self._divergence_lines=[]
         self._bullish_divergence_bar=self._bearish_divergence_bar=None
-        self.rsi_engine=RSIBollingerEngine(self.cfg)
         self._confluence_events={"BUY":{},"SELL":{}}
 
     @staticmethod
@@ -285,13 +285,11 @@ class OrderBlockStrategy:
         if self._last_15m_timestamp is not None and candle.timestamp<=self._last_15m_timestamp:
             raise ValueError("15m candles must be strictly chronological.")
         self.last_early_warning=None; bars=self.candles15; prev_close=bars[-1].close if bars else None
-        bars.append(candle);idx=len(bars)-1;self._update_rsi(candle.close)
+        bars.append(candle);idx=len(bars)-1
         self._tr15.append(_tr(candle,prev_close))
         if len(self._tr15)==self.cfg.atr_len:self._atr15_value=sum(self._tr15)/self.cfg.atr_len
         elif len(self._tr15)>self.cfg.atr_len and self._atr15_value is not None:self._atr15_value=(self._atr15_value*(self.cfg.atr_len-1)+self._tr15[-1])/self.cfg.atr_len
         atr=self._atr15_value
-        rsi_candidate=self.rsi_engine.on_candle(candle)
-        self._update_divergence(bars,idx)
         c=idx-self.cfg.pivot15
         if c>=0:
             if self._pivot_high(bars,c,self.cfg.pivot15,self.cfg.pivot15):
@@ -398,83 +396,88 @@ class OrderBlockStrategy:
                     trendline_short_zone=zone
                     trendline_short_stop=stop
 
-        # OB route: score threshold -> initial touch -> CHoCH/BOS -> OB retest -> candle confirmation.
+        # OB route mirrors the reference Pine: touch the active 4H OB,
+        # confirm a bullish/bearish reversal candle, then enter only on a later
+        # 15m close through that reversal candle's high/low. No CHoCH, BOS,
+        # structural pullback, or second OB retest is required.
         ob_tol=atr*cfg.retest_atr
         base_signals=[]
-        for ob in (self.order_blocks if allow_entries else []):
-            if not ob.active or ob.used or ob.score<cfg.min_ob_score:continue
-            d,top,bottom=ob.direction,ob.top,ob.bottom
-            if cfg.use_trend_filter and not ((d==1 and self.trend4h==1) or (d==-1 and self.trend4h==-1)):continue
-            touched=candle.low<=top+ob_tol and candle.high>=bottom-ob_tol
-            if touched and not ob.touched:ob.touched,ob.touch_bar=True,idx
-            fresh=ob.touched and (not cfg.use_touch_freshness or (ob.touch_bar is not None and idx-ob.touch_bar<=cfg.max_bars_since_touch))
-            eligible=not cfg.require_ob_touch or fresh
-            bull_cross=self.last_ph15 is not None and prev_close is not None and candle.close>self.last_ph15 and prev_close<=self.last_ph15 and candle.close>candle.open
-            bear_cross=self.last_pl15 is not None and prev_close is not None and candle.close<self.last_pl15 and prev_close>=self.last_pl15 and candle.close<candle.open
-            bull_strong=not cfg.use_choch_strength or candle.close-candle.open>=atr*cfg.min_choch_body_atr
-            bear_strong=not cfg.use_choch_strength or candle.open-candle.close>=atr*cfg.min_choch_body_atr
-            if not ob.has_choch and eligible and d==1 and bull_cross and bull_strong:ob.has_choch,ob.choch_level,ob.choch_bar=True,self.last_ph15,idx
-            if not ob.has_choch and eligible and d==-1 and bear_cross and bear_strong:ob.has_choch,ob.choch_level,ob.choch_bar=True,self.last_pl15,idx
-            if ob.has_choch and ob.choch_bar is not None and idx-ob.choch_bar>cfg.max_wait:
-                ob.has_choch,ob.choch_level,ob.choch_bar=False,None,None
-                ob.retest_bar=ob.sweep_bar=None;ob.sweep_extreme=ob.sweep_confirm_level=None
-            after=ob.has_choch and ob.choch_bar is not None and idx>ob.choch_bar
-            if after and touched and ob.retest_bar is None:ob.retest_bar=idx
-            if after and touched and ob.sweep_bar is None:
-                bull_sweep=d==1 and candle.low<bottom and candle.close>bottom and candle.close<=top
-                bear_sweep=d==-1 and candle.high>top and candle.close<top and candle.close>=bottom
-                if bull_sweep:ob.sweep_bar,ob.sweep_extreme,ob.sweep_confirm_level,ob.retest_bar=idx,candle.low,candle.high,idx
-                elif bear_sweep:ob.sweep_bar,ob.sweep_extreme,ob.sweep_confirm_level,ob.retest_bar=idx,candle.high,candle.low,idx
-            has_retest=ob.retest_bar is not None and idx>ob.retest_bar and idx-ob.retest_bar<=cfg.max_wait
-            sweep_setup=ob.sweep_bar is not None and ob.sweep_confirm_level is not None and idx>ob.sweep_bar
-            bull_normal=has_retest and ob.sweep_bar is None and d==1 and candle.close>candle.open and candle.close>top
-            bear_normal=has_retest and ob.sweep_bar is None and d==-1 and candle.close<candle.open and candle.close<bottom
-            bull_sweep=sweep_setup and d==1 and candle.close>candle.open and candle.close>ob.sweep_confirm_level
-            bear_sweep=sweep_setup and d==-1 and candle.close<candle.open and candle.close<ob.sweep_confirm_level
-            bull_power=not cfg.use_confirm_strength or candle.close-candle.open>=atr*cfg.min_confirm_body_atr
-            bear_power=not cfg.use_confirm_strength or candle.open-candle.close>=atr*cfg.min_confirm_body_atr
-            if d==1 and (bull_normal or bull_sweep) and bull_power and self.last_pl15 is not None:
-                ref=min(self.last_pl15,bottom,ob.sweep_extreme) if ob.sweep_extreme is not None else (min(self.last_pl15,bottom) if cfg.use_ob_boundary_sl else self.last_pl15)
-                stop=ref-atr*cfg.sl_buffer_atr
-                if stop<candle.close and candle.close-stop>=cfg.min_tick and (not cfg.use_sma200_filter or (sma is not None and candle.close>sma)):
-                    method="ORDER_BLOCK_SWEEP" if bull_sweep else "ORDER_BLOCK"
-                    if not any(item.method==method for item in base_signals):
-                        base_signals.append(self._signal("BUY",candle,atr,stop,method,idx,ob))
-                        break
-            if d==-1 and (bear_normal or bear_sweep) and bear_power and self.last_ph15 is not None:
-                ref=max(self.last_ph15,top,ob.sweep_extreme) if ob.sweep_extreme is not None else (max(self.last_ph15,top) if cfg.use_ob_boundary_sl else self.last_ph15)
-                stop=ref+atr*cfg.sl_buffer_atr
-                if stop>candle.close and stop-candle.close>=cfg.min_tick and (not cfg.use_sma200_filter or (sma is not None and candle.close<sma)):
-                    method="ORDER_BLOCK_SWEEP" if bear_sweep else "ORDER_BLOCK"
-                    if not any(item.method==method for item in base_signals):
-                        base_signals.append(self._signal("SELL",candle,atr,stop,method,idx,ob))
+        candle_body=max(abs(candle.close-candle.open),cfg.min_tick)
+        lower_wick=min(candle.open,candle.close)-candle.low
+        upper_wick=candle.high-max(candle.open,candle.close)
+        previous_candle=bars[idx-1] if idx>0 else None
+        bullish_engulfing=(previous_candle is not None and candle.close>candle.open and
+                           previous_candle.close<previous_candle.open and
+                           candle.open<=previous_candle.close and candle.close>=previous_candle.open)
+        bearish_engulfing=(previous_candle is not None and candle.close<candle.open and
+                           previous_candle.close>previous_candle.open and
+                           candle.open>=previous_candle.close and candle.close<=previous_candle.open)
+        bullish_pin=(candle.close>candle.open and
+                     lower_wick>=candle_body*cfg.pin_wick_body_ratio and lower_wick>0 and
+                     upper_wick<=candle_body)
+        bearish_pin=(candle.close<candle.open and
+                     upper_wick>=candle_body*cfg.pin_wick_body_ratio and upper_wick>0 and
+                     lower_wick<=candle_body)
+        bullish_reversal=bullish_engulfing or bullish_pin
+        bearish_reversal=bearish_engulfing or bearish_pin
+
+        if allow_entries:
+            for ob in self.order_blocks:
+                if not ob.active or ob.used or ob.score<cfg.min_ob_score:
+                    continue
+                direction,top,bottom=ob.direction,ob.top,ob.bottom
+                aligned=(not cfg.use_trend_filter or
+                         (direction==1 and self.trend4h==1) or
+                         (direction==-1 and self.trend4h==-1))
+                if not aligned:
+                    continue
+
+                sma_bull=(not cfg.use_sma200_filter or (sma is not None and candle.close>sma))
+                sma_bear=(not cfg.use_sma200_filter or (sma is not None and candle.close<sma))
+                touched=candle.low<=top+ob_tol and candle.high>=bottom-ob_tol
+
+                if ob.reversal_pending and ob.reversal_bar is not None:
+                    if idx-ob.reversal_bar>cfg.reversal_setup_max_wait:
+                        ob.reversal_pending=False
+                        ob.reversal_level=ob.reversal_bar=ob.reversal_extreme=None
+
+                # Stage 1: a valid reversal candle must close while price is
+                # touching the OB zone. The reversal's extreme is retained for SL.
+                if not ob.reversal_pending and touched:
+                    if direction==1 and bullish_reversal and sma_bull:
+                        ob.reversal_pending=True
+                        ob.reversal_level=candle.high
+                        ob.reversal_bar=idx
+                        ob.reversal_extreme=candle.low
+                    elif direction==-1 and bearish_reversal and sma_bear:
+                        ob.reversal_pending=True
+                        ob.reversal_level=candle.low
+                        ob.reversal_bar=idx
+                        ob.reversal_extreme=candle.high
+
+                # Stage 2: on a later confirmed candle, break the reversal high/low.
+                after_reversal=(ob.reversal_pending and ob.reversal_bar is not None and
+                                idx>ob.reversal_bar)
+                bull_break=(after_reversal and direction==1 and candle.close>ob.reversal_level and
+                            prev_close is not None and prev_close<=ob.reversal_level and
+                            candle.close>candle.open and sma_bull)
+                bear_break=(after_reversal and direction==-1 and candle.close<ob.reversal_level and
+                            prev_close is not None and prev_close>=ob.reversal_level and
+                            candle.close<candle.open and sma_bear)
+
+                if bull_break and ob.reversal_extreme is not None:
+                    stop_reference=min(bottom,ob.reversal_extreme) if cfg.use_ob_boundary_sl else ob.reversal_extreme
+                    stop=stop_reference-atr*cfg.sl_buffer_atr
+                    if stop<candle.close and candle.close-stop>=cfg.min_tick:
+                        base_signals.append(self._signal("BUY",candle,atr,stop,"ORDER_BLOCK",idx,ob))
                         break
 
-        # RSI gate mirrors Pine: active directional quality OB within 0.75 ATR
-        # and the same confirmed 4H SMA200 filter. A valid RSI trigger is consumed
-        # even when a higher-priority OB/trendline signal wins this candle.
-        rsi_signal=None
-        if allow_entries and rsi_candidate is not None:
-            direction=1 if rsi_candidate.side=="BUY" else -1
-            candidates=[]
-            allowed_gap=atr*cfg.rsi_ob_distance_atr
-            for zone in self.order_blocks:
-                if not zone.active or zone.direction!=direction or zone.score<cfg.min_ob_score:
-                    continue
-                gap=max(zone.bottom-candle.close,candle.close-zone.top,0.0)
-                if gap<=allowed_gap:
-                    candidates.append((gap,zone))
-            matching_ob=min(candidates,key=lambda item:item[0])[1] if candidates else None
-            # The final Pine requires a same-direction active quality OB and SMA200.
-            sma_allowed=(not cfg.use_sma200_filter or
-                         (sma is not None and (candle.close>sma if direction==1 else candle.close<sma)))
-            stop=rsi_candidate.stop
-            valid_stop=(stop<candle.close if direction==1 else stop>candle.close)
-            if matching_ob is not None and sma_allowed and valid_stop and abs(candle.close-stop)>=cfg.min_tick:
-                rsi_signal=self._signal(
-                    rsi_candidate.side,candle,atr,stop,"RSI_BOLLINGER",idx,
-                    risk_reward=cfg.risk_reward,rsi_value=rsi_candidate.rsi)
-                self.rsi_engine.consume_candidate(rsi_candidate.side)
+                if bear_break and ob.reversal_extreme is not None:
+                    stop_reference=max(top,ob.reversal_extreme) if cfg.use_ob_boundary_sl else ob.reversal_extreme
+                    stop=stop_reference+atr*cfg.sl_buffer_atr
+                    if stop>candle.close and stop-candle.close>=cfg.min_tick:
+                        base_signals.append(self._signal("SELL",candle,atr,stop,"ORDER_BLOCK",idx,ob))
+                        break
 
         # Keep the latest qualified event from each source and direction, matching
         # the Pine confluence window. Position-open candles do not create or retain
@@ -486,65 +489,16 @@ class OrderBlockStrategy:
         elif trendline_short_signal and trendline_short_stop is not None:
             tl_signal=self._signal("SELL",candle,atr,trendline_short_stop,"TRENDLINE",idx)
 
-        raw_sources={"OB":ob_signal,"TL":tl_signal,"RSI":rsi_signal}
-        if allow_entries:
-            for source,candidate in raw_sources.items():
-                if candidate is not None:
-                    self._confluence_events[candidate.side][source]=(idx,candidate)
-            for side in ("BUY","SELL"):
-                expired=[source for source,(bar_index,_) in self._confluence_events[side].items()
-                         if idx-bar_index>cfg.confluence_window]
-                for source in expired:
-                    del self._confluence_events[side][source]
-        else:
-            self._confluence_events={"BUY":{},"SELL":{}}
-
+        # The Pine reference has two independent routes (OB and trendline),
+        # with OB taking priority if both qualify on the same closed candle.
         signals=[]
         selected_source=None
-        if allow_entries and cfg.entry_mode=="ANY":
-            # Pine default: independent routes, with OB > trendline > RSI priority.
-            chosen=ob_signal or tl_signal or rsi_signal
+        if allow_entries:
+            chosen=ob_signal or tl_signal
             if chosen is not None:
-                selected_source=("OB" if ob_signal is not None else
-                                 "TL" if tl_signal is not None else "RSI")
-                active=self._confluence_events[chosen.side]
-                source_names=tuple(source for source in ("OB","TL","RSI") if source in active)
-                count=len(source_names)
-                signals=[replace(chosen,signal_count=count or 1,
-                                 risk_multiplier=cfg.full_confluence_risk_mult if count>=3 else 1.0,
-                                 signal_sources=source_names or (selected_source,))]
-        elif allow_entries:
-            required=3 if cfg.entry_mode=="ALL" else 2
-            long_events=self._confluence_events["BUY"]
-            short_events=self._confluence_events["SELL"]
-            long_names=tuple(source for source in ("OB","TL","RSI") if source in long_events)
-            short_names=tuple(source for source in ("OB","TL","RSI") if source in short_events)
-            side=None
-            active_names=()
-            active_events={}
-            if len(long_names)>=required and len(short_names)<required:
-                side,active_names,active_events="BUY",long_names,long_events
-            elif len(short_names)>=required and len(long_names)<required:
-                side,active_names,active_events="SELL",short_names,short_events
-
-            if side is not None:
-                entry=candle.close+(2*cfg.min_tick if side=="BUY" else -2*cfg.min_tick)
-                for source in ("OB","TL","RSI"):
-                    if source not in active_events:
-                        continue
-                    stored=active_events[source][1]
-                    stop=(candle.close-atr*cfg.rsi_atr_multiplier if side=="BUY" else
-                          candle.close+atr*cfg.rsi_atr_multiplier) if source=="RSI" else stored.stop
-                    valid_stop=(stop<candle.close if side=="BUY" else stop>candle.close)
-                    if not valid_stop or abs(candle.close-stop)<cfg.min_tick:
-                        continue
-                    selected_source=source
-                    method={"OB":stored.method,"TL":"TRENDLINE","RSI":"RSI_BOLLINGER"}[source]
-                    signals=[replace(stored,timestamp=candle.timestamp,entry=entry,stop=stop,
-                                     atr=atr,method=method,signal_count=len(active_names),
-                                     risk_multiplier=cfg.full_confluence_risk_mult if len(active_names)>=3 else 1.0,
-                                     signal_sources=active_names)]
-                    break
+                selected_source="OB" if ob_signal is not None else "TL"
+                signals=[replace(chosen,signal_count=1,risk_multiplier=1.0,
+                                 signal_sources=(selected_source,))]
 
         if signals:
             chosen=signals[0]
