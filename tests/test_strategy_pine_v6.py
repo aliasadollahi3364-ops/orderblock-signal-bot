@@ -47,7 +47,7 @@ def test_order_block_entry_uses_reversal_candle_then_break_without_choch():
         min_tick=0.001,
     )
     engine = OrderBlockStrategy("BTC/USDT", cfg)
-    engine.candles15.append(bar(1, 98.0, 99.0, 97.5, 98.5))
+    engine.candles15.append(bar(1, 98.5, 99.0, 97.5, 98.0))
     engine._last_15m_timestamp = 1
     engine._tr15.append(1.5)
     engine._atr15_value = 1.5
@@ -55,10 +55,10 @@ def test_order_block_entry_uses_reversal_candle_then_break_without_choch():
     engine.order_blocks.append(ob)
 
     # Bullish engulfing candle closes while touching the 4H OB.
-    assert engine.on_15m_close(bar(2, 98.4, 100.0, 98.2, 99.5)) is None
+    assert engine.on_15m_close(bar(2, 97.9, 100.0, 97.8, 99.5)) is None
     assert ob.reversal_pending is True
     assert ob.reversal_level == 100.0
-    assert ob.reversal_extreme == 98.2
+    assert ob.reversal_extreme == 97.8
 
     # Entry follows only after a later confirmed close above the reversal high.
     signal = engine.on_15m_close(bar(3, 99.2, 100.8, 98.7, 100.5))
