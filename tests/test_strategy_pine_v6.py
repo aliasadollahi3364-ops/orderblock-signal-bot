@@ -88,7 +88,7 @@ def test_order_block_entry_accepts_bearish_engulfing_and_break():
     # Bearish engulfing candle touches the 4H supply OB.
     assert engine.on_15m_close(bar(2, 102.6, 102.8, 100.8, 101.5)) is None
     assert ob.reversal_pending is True
-    assert ob.reversal_level == 101.5
+    assert ob.reversal_level == 100.8
     assert ob.reversal_extreme == 102.8
 
     signal = engine.on_15m_close(bar(3, 101.4, 101.8, 100.0, 100.5))
