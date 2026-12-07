@@ -184,14 +184,14 @@ class DemoAccount:
                 raise ValueError("Insufficient free demo margin for the Pine risk-based position size.")
             fee = notional * self.fee_rate
             direction = 1.0 if side is Side.LONG else -1.0
-            # Match the Pine scanner's staged targets at 1R, 2R and 2.5R.
-            # TP1 and TP2 each close 33% of the initial quantity; TP3 closes the remainder.
+            # Pine reference uses one final take-profit at the configured RR.
+            # Keep 1R/2R levels as informational fields only; they do not scale out.
             targets = (
                 entry + direction * risk,
                 entry + direction * risk * 2.0,
-                entry + direction * risk * 2.5,
+                entry + direction * risk * risk_reward,
             )
-            single_target = False
+            single_target = True
 
         self.balance -= fee
         position = DemoPosition(
@@ -410,7 +410,15 @@ class DemoAccount:
         def target_hit(target: float) -> bool:
             return high >= target if long_side else low <= target
 
-        # Close 33% of the initial quantity at each of TP1 and TP2.
+        if pos.single_target:
+            if target_hit(pos.tp3):
+                self._close_fraction(pos, 1.0, pos.tp3)
+                pos.tp3_done = True
+                pos.closed = True
+                events.append({"type": "TP3", "price": pos.tp3})
+            return events
+
+        # Legacy fixed-margin positions retain staged 1R/2R/2.5R management.
         # Only one stage may advance per candle; SL is checked before targets.
         if not pos.tp1_done and target_hit(pos.tp1):
             self._close_fraction(pos, 0.33, pos.tp1)
