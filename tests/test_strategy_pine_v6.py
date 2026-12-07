@@ -11,10 +11,6 @@ def test_pine_v6_defaults_and_minimum_ob_score():
     assert cfg.enable_trendline_signals is True
     assert cfg.use_trend_filter is True
     assert cfg.trendline_ob_distance_atr == 0.75
-    assert cfg.rsi_ob_distance_atr == 0.75
-    assert cfg.rsi_risk_reward == 2.5
-    assert cfg.rsi_atr_length == 7
-    assert cfg.rsi_require_trend_alignment is False
     assert cfg.use_sma200_filter is True
     assert cfg.use_sma200_trendline_filter is True
 
@@ -43,11 +39,9 @@ def test_trendline_entry_is_rejected_without_a_nearby_order_block():
     assert signal is None
 
 
-def test_order_block_sweep_waits_for_a_later_confirmation_candle():
+def test_order_block_entry_uses_reversal_candle_then_break_without_choch():
     cfg = StrategyConfig(
         pivot15=1, atr_len=1, use_trend_filter=False,
-        require_ob_touch=False, use_touch_freshness=False,
-        use_choch_strength=False, use_confirm_strength=False,
         use_sma200_filter=False, use_sma200_trendline_filter=False,
         enable_trendline_signals=False, sl_buffer_atr=0.1,
         min_tick=0.001,
@@ -57,26 +51,51 @@ def test_order_block_sweep_waits_for_a_later_confirmation_candle():
     engine._last_15m_timestamp = 1
     engine._tr15.append(1.5)
     engine._atr15_value = 1.5
-    engine.last_ph15 = 99.0
-    engine.last_pl15 = 95.0
     ob = OrderBlock(1, 100.0, 98.0, 100, 100.0)
     engine.order_blocks.append(ob)
 
-    # CHoCH: close breaks the last confirmed 15m high after initial OB touch.
-    assert engine.on_15m_close(bar(2, 98.8, 100.0, 98.2, 99.5)) is None
-    assert ob.has_choch is True
+    # Bullish engulfing candle closes while touching the 4H OB.
+    assert engine.on_15m_close(bar(2, 98.4, 100.0, 98.2, 99.5)) is None
+    assert ob.reversal_pending is True
+    assert ob.reversal_level == 100.0
+    assert ob.reversal_extreme == 98.2
 
-    # Sweep: wick runs below the bullish OB and candle closes back inside.
-    assert engine.on_15m_close(bar(3, 99.2, 99.6, 97.5, 98.8)) is None
-    assert ob.sweep_bar == 2
-    assert ob.sweep_extreme == 97.5
-
-    # Entry only after a later bullish candle closes above the sweep candle high.
-    signal = engine.on_15m_close(bar(4, 99.0, 100.8, 98.7, 100.5))
+    # Entry follows only after a later confirmed close above the reversal high.
+    signal = engine.on_15m_close(bar(3, 99.2, 100.8, 98.7, 100.5))
     assert signal is not None
-    assert signal.method == "ORDER_BLOCK_SWEEP"
+    assert signal.method == "ORDER_BLOCK"
     assert signal.side == "BUY"
-    assert signal.stop < ob.sweep_extreme
+    assert signal.stop < ob.reversal_extreme
+    assert ob.used is True
+    assert not hasattr(ob, "has_choch")
+
+
+def test_order_block_entry_accepts_bearish_engulfing_and_break():
+    cfg = StrategyConfig(
+        pivot15=1, atr_len=1, use_trend_filter=False,
+        use_sma200_filter=False, use_sma200_trendline_filter=False,
+        enable_trendline_signals=False, sl_buffer_atr=0.1,
+        min_tick=0.001,
+    )
+    engine = OrderBlockStrategy("BTC/USDT", cfg)
+    engine.candles15.append(bar(1, 102.0, 103.0, 101.0, 102.5))
+    engine._last_15m_timestamp = 1
+    engine._tr15.append(2.0)
+    engine._atr15_value = 2.0
+    ob = OrderBlock(-1, 103.0, 101.0, 100, 100.0)
+    engine.order_blocks.append(ob)
+
+    # Bearish engulfing candle touches the 4H supply OB.
+    assert engine.on_15m_close(bar(2, 102.6, 102.8, 100.8, 101.5)) is None
+    assert ob.reversal_pending is True
+    assert ob.reversal_level == 101.5
+    assert ob.reversal_extreme == 102.8
+
+    signal = engine.on_15m_close(bar(3, 101.4, 101.8, 100.0, 100.5))
+    assert signal is not None
+    assert signal.method == "ORDER_BLOCK"
+    assert signal.side == "SELL"
+    assert signal.stop > ob.reversal_extreme
     assert ob.used is True
 
 
