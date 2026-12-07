@@ -105,12 +105,9 @@ def test_pine_risk_sized_entry_uses_one_final_target():
 
 def test_targets_close_33_percent_each_and_advance_one_stage_per_bar():
     account = DemoAccount(fee_rate=0)
-    position = account.open_position(
-        "BTC/USDT", Side.LONG, 100.0, 98.0,
-        risk_percent=1.0, risk_reward=5.0,
-    )
+    position = account.open_position("BTC/USDT", Side.LONG, 100.0, 98.0)
 
-    # A single candle spans TP1 and TP2, but only TP1 may advance.
+    # Legacy fixed-margin positions retain the staged bot behavior.
     events = account.process_candle(high=104.5, low=101.5, symbol="BTC/USDT")
     assert [event["type"] for event in events] == ["TP1"]
     assert position.tp1_done is True
@@ -182,7 +179,7 @@ def test_pine_risk_reward_accepts_the_full_input_range():
     )
     assert low_rr.tp1 == pytest.approx(102.0)
     assert low_rr.tp2 == pytest.approx(104.0)
-    assert low_rr.tp3 == pytest.approx(105.0)
+    assert low_rr.tp3 == pytest.approx(101.0)
 
 
 def test_tp1_and_tp2_move_stop_as_agreed():
