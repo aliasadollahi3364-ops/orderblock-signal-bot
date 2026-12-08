@@ -360,9 +360,6 @@ STRATEGY_NUMBER_SETTINGS = {
     "max_divergence_lines": ("حداکثر خطوط واگرایی روی نمودار", 1, 100),
     "pin_wick_body_ratio": ("نسبت سایه به بدنه پین‌بار", 1.0, 10.0),
 }
-STRATEGY_CHOICE_SETTINGS = {}
-
-
 def _strategy_settings_text() -> str:
     cfg = runtime.strategy_config
     lines = ["⚙️ تنظیمات بخش‌های فعال", "وضعیت فعلی:"]
@@ -389,7 +386,7 @@ def _strategy_settings_text() -> str:
         "/strategy min_ob_score 70",
         "/strategy risk_reward 2.5",
     ]
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 async def strategy_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -424,11 +421,6 @@ async def strategy_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) 
                 if not value.is_integer():
                     raise ValueError(f"{key} باید عدد صحیح باشد.")
                 value = int(value)
-        elif key in STRATEGY_CHOICE_SETTINGS:
-            choices = STRATEGY_CHOICE_SETTINGS[key]
-            if raw_value not in choices:
-                raise ValueError(f"مقدار نامعتبر برای {key}. گزینه‌های مجاز: {', '.join(choices)}")
-            value = choices[raw_value]
         else:
             raise ValueError("این گزینه قابل تغییر نیست یا شناخته نشد.")
         updated = replace(cfg, **{key: value})
