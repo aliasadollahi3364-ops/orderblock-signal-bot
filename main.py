@@ -64,24 +64,51 @@ async def run_telegram(token: str, chat_id: str) -> None:
         delay = min(delay * 2, 60)
 
 
+async def _send_crypto_telegram_with_retry(token: str, chat_id: str, method: str, **kwargs) -> None:
+    """Send one crypto notification, reconnecting after Telegram/network failures."""
+    delay = 5
+    while True:
+        bot = Bot(token=token)
+        try:
+            await bot.initialize()
+            sender = getattr(bot, method)
+            await sender(chat_id=chat_id, **kwargs)
+            await bot.shutdown()
+            return
+        except asyncio.CancelledError:
+            try:
+                await bot.shutdown()
+            except Exception:
+                pass
+            raise
+        except Exception:
+            logger.exception(
+                "Crypto Telegram %s failed; reconnecting and retrying in %s seconds.",
+                method, delay,
+            )
+            try:
+                await bot.shutdown()
+            except Exception:
+                pass
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
+
+
 async def run_crypto_scanner(settings: Settings) -> None:
     """Run the supplied Pine strategy on manually selected WEEX symbols, demo-only."""
     market_data = WeexMarketData(settings.exchange_id, settings.quote_currency)
     runtime.market_symbol_resolver = market_data
     loop = asyncio.get_running_loop()
-    bot = Bot(token=settings.telegram_bot_token) if settings.telegram_bot_token and settings.telegram_chat_id else None
-    if bot is not None:
-        try:
-            await bot.initialize()
-        except Exception:
-            logger.exception("Crypto Telegram notifications unavailable; demo scanning continues.")
-            bot = None
+    telegram_enabled = bool(settings.telegram_bot_token and settings.telegram_chat_id)
 
     def notify(message: str) -> None:
-        if bot is None:
+        if not telegram_enabled:
             return
         future = asyncio.run_coroutine_threadsafe(
-            bot.send_message(chat_id=settings.telegram_chat_id, text=message), loop
+            _send_crypto_telegram_with_retry(
+                settings.telegram_bot_token, settings.telegram_chat_id,
+                "send_message", text=message,
+            ), loop
         )
         def report_error(done):
             try:
@@ -91,7 +118,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
         future.add_done_callback(report_error)
 
     async def send_signal_photo(signal, position=None) -> None:
-        if bot is None:
+        if not telegram_enabled:
             return
         try:
             rows = await asyncio.to_thread(market_data.fetch_ohlcv, signal.symbol, "15m", 80)
@@ -138,7 +165,10 @@ async def run_crypto_scanner(settings: Settings) -> None:
                    "سیگنال ارسال شد؛ ثبت معامله دمو به دلیل محدودیت حساب انجام نشد.")
                 + "\nفقط حساب دمو؛ معاملات واقعی خاموش."
             )
-            await bot.send_photo(chat_id=settings.telegram_chat_id, photo=chart, caption=caption)
+            await _send_crypto_telegram_with_retry(
+                settings.telegram_bot_token, settings.telegram_chat_id,
+                "send_photo", photo=chart, caption=caption,
+            )
         except Exception:
             logger.exception("Could not create/send signal chart for %s", signal.symbol)
 
@@ -316,8 +346,6 @@ async def run_crypto_scanner(settings: Settings) -> None:
         await asyncio.to_thread(scanner.run_forever, settings.scan_interval_seconds)
     finally:
         market_data.close()
-        if bot is not None:
-            await bot.shutdown()
 
 
 async def run_gold_signal_scanner(settings: Settings) -> None:
