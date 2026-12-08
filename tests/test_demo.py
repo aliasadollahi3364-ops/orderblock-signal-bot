@@ -2,7 +2,7 @@ import pytest
 
 from app.demo import DemoAccount, Side
 from app.storage import SQLiteStore
-from app.strategy import StrategyConfig
+from app.strategy_pine_v6 import StrategyConfig
 
 
 def test_demo_position_uses_fixed_margin_and_five_x_leverage():
