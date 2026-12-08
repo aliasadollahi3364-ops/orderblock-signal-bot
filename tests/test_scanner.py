@@ -1,7 +1,7 @@
 import pytest
 from app.demo import DemoAccount, Side
 from app.scanner import _active_ob_distance, _closed_trade_record, _to_candles
-from app.strategy import Candle, OrderBlock, OrderBlockStrategy
+from app.strategy_pine_v6 import Candle, OrderBlock, OrderBlockStrategy
 
 
 def test_to_candles_sorts_and_deduplicates_exchange_rows():
