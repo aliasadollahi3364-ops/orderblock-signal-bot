@@ -424,9 +424,6 @@ async def strategy_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         else:
             raise ValueError("این گزینه قابل تغییر نیست یا شناخته نشد.")
         updated = replace(cfg, **{key: value})
-        # These two execution constraints are intentionally immutable.
-        updated.require_trendline_pullback = True
-        updated.use_trailing_stop = False
         runtime.strategy_config = updated
         if runtime.storage is not None:
             runtime.storage.save_strategy_config(updated)
