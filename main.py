@@ -14,7 +14,7 @@ from app.charting import make_signal_chart
 from app.config import Settings
 from app.demo import DemoAccount
 from app.fx_rate import format_price, rate_source_line
-from app.gold_market import NerkhAraClient, POLL_SECONDS, format_toman
+from app.gold_market import NerkhAraClient, POLL_SECONDS, estimate_bubble_toman, format_toman
 from app.market_data import WeexMarketData
 from app.scanner import AutomaticScanner, open_demo_from_signal
 from app.runtime import runtime
@@ -375,10 +375,7 @@ async def run_gold_price_report(settings: Settings) -> None:
                 market = await asyncio.to_thread(client.fetch)
                 now = datetime.now(timezone.utc)
                 if next_report_at is None or now >= next_report_at:
-                    bubble_toman = None
-                    if market.usd_toman is not None and market.ounce_usd is not None:
-                        intrinsic_18k = market.ounce_usd * market.usd_toman * 0.75 / 31.1034768
-                        bubble_toman = market.price_toman - intrinsic_18k
+                    bubble_toman = estimate_bubble_toman(market)
 
                     lines = [
                         "🥇 گزارش قیمت طلای ۱۸ عیار",
