@@ -80,3 +80,11 @@ class NerkhAraClient:
 
 def format_toman(value: float) -> str:
     return f"{value:,.0f} تومان"
+
+
+def estimate_bubble_toman(market: GoldMarket) -> float | None:
+    """Estimate 18K premium over the ounce/FX-implied intrinsic value."""
+    if market.usd_toman is None or market.ounce_usd is None:
+        return None
+    intrinsic_18k = market.ounce_usd * market.usd_toman * 0.75 / 31.1034768
+    return market.price_toman - intrinsic_18k
