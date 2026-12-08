@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import uvicorn
@@ -423,7 +424,8 @@ async def main() -> None:
     runtime.signal_count = 0
     runtime.scanner_state = "WAITING_FOR_MANUAL_SYMBOLS"
     # Restore the user's saved Telegram strategy settings; fall back to Pine defaults only on first setup.
-    runtime.strategy_config = store.load_strategy_config()
+    runtime.strategy_config = replace(store.load_strategy_config(), enable_rsi_divergence=True)
+    store.save_strategy_config(runtime.strategy_config)
     server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, log_level="info"))
     await asyncio.gather(
         server.serve(),
