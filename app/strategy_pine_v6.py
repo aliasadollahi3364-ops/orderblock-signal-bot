@@ -26,27 +26,25 @@ class StrategyConfig:
     ob_atr_len:int=14; min_bos_body_atr:float=.65; min_bos_body_avg:float=1.20
     min_break_atr:float=.10; max_ob_candle_range_atr:float=2.50
     min_ob_score:int=70; ob_volume_length:int=20
-    pivot15:int=3; max_wait:int=17; atr_len:int=7
+    pivot15:int=3; atr_len:int=7
     reversal_setup_max_wait:int=8; pin_wick_body_ratio:float=2.0
-    use_trend_filter:bool=True; require_ob_touch:bool=True; use_touch_freshness:bool=True
-    max_bars_since_touch:int=14; use_choch_strength:bool=True; min_choch_body_atr:float=.85
-    retest_atr:float=.15; use_confirm_strength:bool=True; min_confirm_body_atr:float=.20
+    use_trend_filter:bool=True
+    retest_atr:float=.15
     enable_trendline_signals:bool=True; use_sma200_trendline_filter:bool=True
     trendline_ob_distance_atr:float=.75
     trendline_max_pivot_gap_bars:int=48
     trendline_max_pivot_age_bars:int=64
     # Legacy persisted tolerance retained for backward compatibility; two confirmed pivots define trendlines.
-    trendline_touch_tolerance_atr:float=.35; trendline_retest_atr:float=.15
-    trendline_pullback_max_wait:int=12; trendline_ob_touch_tolerance_atr:float=.35
-    require_trendline_pullback:bool=True
-    risk_percent:float=1.; risk_reward:float=2.5; sl_buffer_atr:float=2.
-    use_ob_boundary_sl:bool=True; use_trailing_stop:bool=False; trailing_atr_mult:float=1.5
+    trendline_retest_atr:float=.15
+    trendline_pullback_max_wait:int=12
+    risk_reward:float=2.5; sl_buffer_atr:float=2.
+    use_ob_boundary_sl:bool=True
     sma_length:int=200; use_sma200_filter:bool=True; min_tick:float=1e-8
     enable_rsi_divergence:bool=True; rsi_length:int=14
     divergence_pivot_length:int=5; rsi_divergence_lookback:int=20; max_divergence_lines:int=30
     def __post_init__(self):
         for key in ("pivot4","body_len","ob_search","max_stored_ob","ob_atr_len","ob_volume_length",
-                    "pivot15","max_wait","atr_len","reversal_setup_max_wait","max_bars_since_touch","trendline_pullback_max_wait",
+                    "pivot15","atr_len","reversal_setup_max_wait","trendline_pullback_max_wait",
                     "trendline_max_pivot_gap_bars","trendline_max_pivot_age_bars",
                     "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback","max_divergence_lines",
                     ):
@@ -122,7 +120,6 @@ class OrderBlockStrategy:
         self._previous_divergence_low_time=self._previous_divergence_high_time=None
         self._divergence_lines=[]
         self._bullish_divergence_bar=self._bearish_divergence_bar=None
-        self._confluence_events={"BUY":{},"SELL":{}}
 
     @staticmethod
     def _pivot_high(bars,candidate,left,right):
@@ -457,9 +454,8 @@ class OrderBlockStrategy:
                         base_signals.append(self._signal("SELL",candle,atr,stop,"ORDER_BLOCK",idx,ob))
                         break
 
-        # Keep the latest qualified event from each source and direction, matching
-        # the Pine confluence window. Position-open candles do not create or retain
-        # entry candidates, but all market/indicator state above continues updating.
+        # Select one qualified entry for this confirmed candle. OB has priority
+        # when both the OB and trendline routes qualify simultaneously.
         ob_signal=base_signals[0] if base_signals else None
         tl_signal=None
         if trendline_long_signal and trendline_long_stop is not None:
@@ -491,6 +487,4 @@ class OrderBlockStrategy:
                     self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
                 else:
                     self._short_pending,self._short_level,self._short_break_bar,self._short_sl,self._short_ob=False,None,None,None,None
-            # Pine clears all remembered source bars after a completed entry signal.
-            self._confluence_events={"BUY":{},"SELL":{}}
         return signals
