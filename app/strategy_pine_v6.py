@@ -480,7 +480,7 @@ class OrderBlockStrategy:
 
         if signals:
             chosen=signals[0]
-            if chosen.method in {"ORDER_BLOCK","ORDER_BLOCK_SWEEP"} and chosen.ob_time is not None:
+            if chosen.method == "ORDER_BLOCK" and chosen.ob_time is not None:
                 for zone in self.order_blocks:
                     if (zone.origin_time==chosen.ob_time and zone.top==chosen.ob_top
                             and zone.bottom==chosen.ob_bottom):
