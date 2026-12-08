@@ -42,38 +42,17 @@ class StrategyConfig:
     risk_percent:float=1.; risk_reward:float=2.5; sl_buffer_atr:float=2.
     use_ob_boundary_sl:bool=True; use_trailing_stop:bool=False; trailing_atr_mult:float=1.5
     sma_length:int=200; use_sma200_filter:bool=True; min_tick:float=1e-8
-    enable_rsi_divergence:bool=False; rsi_length:int=14
+    enable_rsi_divergence:bool=True; rsi_length:int=14
     divergence_pivot_length:int=5; rsi_divergence_lookback:int=20; max_divergence_lines:int=30
-    enable_rsi_engine:bool=False; rsi_engine_length:int=14
-    rsi_smooth_mode:str="EMA"; rsi_smooth_length:int=5
-    rsi_signal_mode:str="EMA"; rsi_signal_length:int=9; rsi_bb_length:int=20
-    rsi_extreme_high:int=69; rsi_extreme_low:int=23
-    rsi_require_ob:bool=True; rsi_ob_distance_atr:float=.75
-    rsi_require_trend_alignment:bool=False
-    rsi_sl_mode:str="ATR"; rsi_atr_length:int=7
-    rsi_atr_multiplier:float=1.5; rsi_fixed_sl_percent:float=.50
-    rsi_risk_reward:float=2.5
-    entry_mode:str="ANY"
-    confluence_window:int=12
-    full_confluence_risk_mult:float=1.0
     def __post_init__(self):
         for key in ("pivot4","body_len","ob_search","max_stored_ob","ob_atr_len","ob_volume_length",
                     "pivot15","max_wait","atr_len","reversal_setup_max_wait","max_bars_since_touch","trendline_pullback_max_wait",
                     "trendline_max_pivot_gap_bars","trendline_max_pivot_age_bars",
                     "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback","max_divergence_lines",
-                    "rsi_engine_length","rsi_smooth_length","rsi_signal_length","rsi_bb_length","rsi_atr_length",
-                    "confluence_window"):
+                    ):
             if getattr(self,key)<1: raise ValueError(f"{key} must be positive")
         if self.min_tick<=0: raise ValueError("min_tick must be positive")
         if self.pin_wick_body_ratio<1.0: raise ValueError("pin_wick_body_ratio must be at least 1.0")
-        if self.rsi_smooth_mode not in {"NONE","EMA","SMA","RMA"}: raise ValueError("Invalid RSI smoothing mode")
-        if self.rsi_signal_mode not in {"EMA","SMA","RMA"}: raise ValueError("Invalid RSI signal mode")
-        if self.rsi_sl_mode not in {"SIGNAL_CANDLE","ATR","FIXED_PERCENT"}: raise ValueError("Invalid RSI stop mode")
-        if not 0<=self.rsi_extreme_low<self.rsi_extreme_high<=100: raise ValueError("Invalid RSI extreme levels")
-        if self.rsi_ob_distance_atr<0 or self.rsi_atr_multiplier<=0 or self.rsi_fixed_sl_percent<=0: raise ValueError("Invalid RSI risk settings")
-        if not 0.1<=self.rsi_risk_reward<=10.0: raise ValueError("rsi_risk_reward must be between 0.1 and 10")
-        if self.entry_mode not in {"ANY","TWO","ALL"}: raise ValueError("entry_mode must be ANY, TWO, or ALL")
-        if not 0.5<=self.full_confluence_risk_mult<=3.0: raise ValueError("full_confluence_risk_mult must be between 0.5 and 3.0")
 
 @dataclass
 class OrderBlock:
@@ -507,8 +486,7 @@ class OrderBlockStrategy:
                             and zone.bottom==chosen.ob_bottom):
                         zone.used=True
                         break
-            if (selected_source=="TL" or
-                    (cfg.entry_mode!="ANY" and "TL" in chosen.signal_sources)):
+            if selected_source=="TL":
                 if chosen.side=="BUY":
                     self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
                 else:
