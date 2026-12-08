@@ -286,8 +286,6 @@ class SQLiteStore:
 
     def save_strategy_config(self, config: StrategyConfig) -> None:
         values = asdict(config)
-        values["require_trendline_pullback"] = True  # legacy compatibility; ignored by the current entry engine
-        values["use_trailing_stop"] = False
         with self._connect() as db:
             db.execute(
                 "INSERT INTO scanner_settings(key, value) VALUES ('strategy_config', ?) "
@@ -306,8 +304,6 @@ class SQLiteStore:
                     return StrategyConfig()
                 allowed = set(StrategyConfig.__dataclass_fields__)
                 values = {key: value for key, value in values.items() if key in allowed}
-                values["require_trendline_pullback"] = True  # legacy compatibility; ignored by the current entry engine
-                values["use_trailing_stop"] = False
                 return StrategyConfig(**values)
             except (TypeError, ValueError, json.JSONDecodeError):
                 return StrategyConfig()
