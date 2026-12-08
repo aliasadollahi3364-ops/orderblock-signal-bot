@@ -35,10 +35,11 @@ class StrategyConfig:
     trendline_max_pivot_gap_bars:int=48
     trendline_max_pivot_age_bars:int=64
     # Legacy persisted tolerance retained for backward compatibility; two confirmed pivots define trendlines.
-    trendline_retest_atr:float=.15
+    # Retained legacy tolerance field for stored settings; the active retest uses trendline_retest_atr.
+    trendline_touch_tolerance_atr:float=.35; trendline_retest_atr:float=.15
     trendline_pullback_max_wait:int=12
-    risk_reward:float=2.5; sl_buffer_atr:float=2.
-    use_ob_boundary_sl:bool=True
+    risk_percent:float=1.; risk_reward:float=2.5; sl_buffer_atr:float=2.
+    use_ob_boundary_sl:bool=True; use_trailing_stop:bool=False
     sma_length:int=200; use_sma200_filter:bool=True; min_tick:float=1e-8
     enable_rsi_divergence:bool=True; rsi_length:int=14
     divergence_pivot_length:int=5; rsi_divergence_lookback:int=20; max_divergence_lines:int=30
