@@ -9,7 +9,7 @@ from telegram.ext import Application, ApplicationBuilder, CommandHandler, Contex
 
 from app.runtime import runtime
 from app.fx_rate import format_price, rate_source_line
-from app.gold_signals import NerkhAraClient, format_toman
+from app.gold_market import NerkhAraClient, format_toman
 from app.strategy_pine_v6 import StrategyConfig
 
 logger = logging.getLogger(__name__)
