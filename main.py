@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import uvicorn
@@ -13,7 +14,7 @@ from app.charting import make_signal_chart
 from app.config import Settings
 from app.demo import DemoAccount
 from app.fx_rate import format_price, rate_source_line
-from app.gold_signals import GoldSignalEngine, POLL_SECONDS, format_gold_signal, format_toman
+from app.gold_market import NerkhAraClient, POLL_SECONDS, estimate_bubble_toman, format_toman
 from app.market_data import WeexMarketData
 from app.scanner import AutomaticScanner, open_demo_from_signal
 from app.runtime import runtime
@@ -147,8 +148,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
                 "DISABLED": "نمایش واگرایی خاموش",
             }.get(signal.rsi_divergence, "نامشخص")
             method_caption = {
-                "ORDER_BLOCK": "OB", "ORDER_BLOCK_SWEEP": "OB + SWEEP",
-                "TRENDLINE": "خط روند", "RSI_BOLLINGER": "RSI + بولینگر",
+                "ORDER_BLOCK": "OB", "TRENDLINE": "خط روند",
             }.get(signal.method, signal.method)
             caption = (
                 f"📣 سیگنال استراتژی | {signal.symbol}\n"
@@ -226,7 +226,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
         tp1 = position.tp1 if position is not None else entry + direction * risk_distance * first_r
         tp2 = position.tp2 if position is not None else entry + direction * risk_distance * second_r
         tp3 = position.tp3 if position is not None else entry + direction * risk_distance * signal.risk_reward
-        method_label = {"ORDER_BLOCK": "OB", "ORDER_BLOCK_SWEEP": "OB + SWEEP", "TRENDLINE": "خط روند مستقل", "RSI_BOLLINGER": "RSI + بولینگر"}.get(signal.method, signal.method)
+        method_label = {"ORDER_BLOCK": "OB", "TRENDLINE": "خط روند مستقل"}.get(signal.method, signal.method)
         notify(
             f"📣 سیگنال استراتژی {signal.side} | {signal.symbol}\n"
             f"روش: {method_label}\n"
@@ -348,90 +348,56 @@ async def run_crypto_scanner(settings: Settings) -> None:
         market_data.close()
 
 
-async def run_gold_signal_scanner(settings: Settings) -> None:
-    """Poll NerkhAra, build local 1h/4h gold candles, and send alerts only."""
+async def run_gold_price_report(settings: Settings) -> None:
+    """Send display-only 18K gold price and ex-bubble estimate; never generate trades."""
     if not settings.telegram_bot_token or not settings.telegram_chat_id:
-        logger.warning("Gold signal alerts disabled: Telegram credentials are not configured.")
+        logger.warning("18K gold price report disabled: Telegram credentials are not configured.")
         await asyncio.Event().wait()
         return
+
+    client = NerkhAraClient()
     bot = Bot(token=settings.telegram_bot_token)
-    init_delay = 5
+    delay = 5
     while True:
         try:
             await bot.initialize()
             break
         except Exception:
-            logger.exception("Gold signal Telegram client initialization failed; retrying in %s seconds.", init_delay)
-            await asyncio.sleep(init_delay)
-            init_delay = min(init_delay * 2, 60)
-    engine = GoldSignalEngine(settings.database_path)
-    logger.info("18K gold signal engine started; NerkhAra polling every %s seconds; price report every 2 hours.", POLL_SECONDS)
-    next_price_report_at = None
+            logger.exception("Gold price Telegram client initialization failed; retrying in %s seconds.", delay)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
+
+    next_report_at = None
+    logger.info("18K gold price/bubble report started; polling every %s seconds.", POLL_SECONDS)
     try:
         while True:
             try:
-                market, signal = await asyncio.to_thread(engine.poll)
-                logger.info(
-                    "NerkhAra 18K gold: %.0f toman/g; sampled at %s",
-                    market.price_toman, market.updated_at.isoformat(),
-                )
-                # Send one plain price report immediately after startup, then every 2 hours.
-                report_now = datetime.now(timezone.utc)
-                if next_price_report_at is None or report_now >= next_price_report_at:
-                    # Display-only estimate of the 18K gold premium; it never enters trading logic.
-                    bubble_price_toman = None
-                    if market.usd_toman is not None and market.ounce_usd is not None:
-                        intrinsic_18k = market.ounce_usd * market.usd_toman * 0.75 / 31.1034768
-                        bubble_price_toman = market.price_toman - intrinsic_18k
-                    bubble_line = (
-                        f"قیمت طلای ۱۸ عیار بدون حباب: {format_toman(market.price_toman - bubble_price_toman)}"
-                        if bubble_price_toman is not None else
-                        "قیمت طلای ۱۸ عیار بدون حباب: داده در دسترس نیست"
-                    )
-                    price_report = (
-                        "🥇 گزارش دوره‌ای قیمت طلای ۱۸ عیار\n"
-                        f"قیمت هر گرم: {format_toman(market.price_toman)}\n"
-                        f"دلار آزاد: {format_toman(market.usd_toman) if market.usd_toman else 'در دسترس نیست'}\n"
-                        f"انس جهانی: {market.ounce_usd:,.2f} دلار" if market.ounce_usd else
-                        "🥇 گزارش دوره‌ای قیمت طلای ۱۸ عیار\n"
-                        f"قیمت هر گرم: {format_toman(market.price_toman)}\n"
-                        f"دلار آزاد: {format_toman(market.usd_toman) if market.usd_toman else 'در دسترس نیست'}\n"
-                        "انس جهانی: در دسترس نیست"
-                    )
-                    price_report += (
-                        f"\n{bubble_line}"
-                        f"\nزمان آخرین به‌روزرسانی: {market.updated_at.strftime('%Y-%m-%d %H:%M UTC')}\n"
-                        "منبع: NerkhAra\n"
-                        "این پیام فقط گزارش قیمت است و سیگنال یا معامله ایجاد نمی‌کند."
-                    )
+                market = await asyncio.to_thread(client.fetch)
+                now = datetime.now(timezone.utc)
+                if next_report_at is None or now >= next_report_at:
+                    bubble_toman = estimate_bubble_toman(market)
+
+                    lines = [
+                        "🥇 گزارش قیمت طلای ۱۸ عیار",
+                        f"قیمت هر گرم: {format_toman(market.price_toman)}",
+                        f"مبلغ حباب: {format_toman(bubble_toman) if bubble_toman is not None else 'داده در دسترس نیست'}",
+                        f"قیمت بدون حباب: {format_toman(market.price_toman - bubble_toman) if bubble_toman is not None else 'داده در دسترس نیست'}",
+                        f"دلار آزاد: {format_toman(market.usd_toman) if market.usd_toman else 'در دسترس نیست'}",
+                        f"انس جهانی: {market.ounce_usd:,.2f} دلار" if market.ounce_usd else "انس جهانی: در دسترس نیست",
+                        f"زمان آخرین به‌روزرسانی: {market.updated_at.strftime('%Y-%m-%d %H:%M UTC')}",
+                        "منبع: NerkhAra",
+                        "این بخش فقط قیمت و حباب را گزارش می‌کند؛ سیگنال یا معامله طلا ندارد.",
+                    ]
                     await bot.send_message(
                         chat_id=settings.telegram_chat_id,
-                        text=price_report,
+                        text="\\n".join(lines),
                         disable_web_page_preview=True,
                     )
-                    next_price_report_at = report_now + timedelta(hours=2)
-                    logger.info("Periodic 18K gold price report sent; next report at %s.", next_price_report_at.isoformat())
-                # Send each entry/target/stop event once; progress is persisted in SQLite.
-                for candle_time, event_key, event_text in engine.pending_events(market):
-                    await bot.send_message(
-                        chat_id=settings.telegram_chat_id,
-                        text=event_text,
-                        disable_web_page_preview=True,
-                    )
-                    engine.mark_event(candle_time, event_key)
-                    logger.info("18K gold progress event %s sent for candle %s.", event_key, candle_time)
-                if signal is not None:
-                    await bot.send_message(
-                        chat_id=settings.telegram_chat_id,
-                        text=format_gold_signal(signal, market),
-                        disable_web_page_preview=True,
-                    )
-                    engine.mark_sent(signal)
-                    logger.info("18K gold %s staged signal sent for candle %s.", signal.side, signal.candle_time)
+                    next_report_at = now + timedelta(hours=2)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.exception("18K gold signal scan failed; will retry next cycle.")
+                logger.exception("18K gold price report failed; will retry next cycle.")
             await asyncio.sleep(POLL_SECONDS)
     finally:
         await bot.shutdown()
@@ -454,13 +420,14 @@ async def main() -> None:
     runtime.signal_count = 0
     runtime.scanner_state = "WAITING_FOR_MANUAL_SYMBOLS"
     # Restore the user's saved Telegram strategy settings; fall back to Pine defaults only on first setup.
-    runtime.strategy_config = store.load_strategy_config()
+    runtime.strategy_config = replace(store.load_strategy_config(), enable_rsi_divergence=True)
+    store.save_strategy_config(runtime.strategy_config)
     server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, log_level="info"))
     await asyncio.gather(
         server.serve(),
         run_telegram(settings.telegram_bot_token, settings.telegram_chat_id),
         run_crypto_scanner(settings),
-        run_gold_signal_scanner(settings),
+        run_gold_price_report(settings),
     )
 
 

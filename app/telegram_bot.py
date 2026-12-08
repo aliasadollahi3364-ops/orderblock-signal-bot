@@ -9,7 +9,7 @@ from telegram.ext import Application, ApplicationBuilder, CommandHandler, Contex
 
 from app.runtime import runtime
 from app.fx_rate import format_price, rate_source_line
-from app.gold_signals import NerkhAraClient, format_toman
+from app.gold_market import NerkhAraClient, format_toman
 from app.strategy_pine_v6 import StrategyConfig
 
 logger = logging.getLogger(__name__)
@@ -342,94 +342,52 @@ async def remove_symbol(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 STRATEGY_BOOL_SETTINGS = {
     "use_trend_filter": "هم‌جهتی روند ۴ ساعته برای OB",
-    "require_ob_touch": "الزام لمس اولیه OB",
-    "use_touch_freshness": "تازگی لمس اولیه OB",
-    "use_choch_strength": "قدرت کندل تغییر ساختار",
-    "use_confirm_strength": "قدرت کندل تأیید",
-    "enable_trendline_signals": "ورود خط روند نزدیک اردربلاک",
+    "enable_trendline_signals": "فعال‌بودن مسیر خط روند",
     "use_sma200_trendline_filter": "فیلتر SMA200 خط روند",
-    "use_sma200_filter": "فیلتر SMA200 برای OB و RSI",
-    "enable_rsi_divergence": "نمایش واگرایی RSI (غیرفیلتر ورود)",
-    "enable_rsi_engine": "فعال‌سازی موتور مستقل RSI + بولینگر",
-    "use_ob_boundary_sl": "حدضرر مرز اردربلاک",
+    "use_sma200_filter": "فیلتر SMA200 برای OB",
+    "enable_rsi_divergence": "نمایش واگرایی RSI",
+    "use_ob_boundary_sl": "استفاده از مرز OB در حد ضرر",
 }
 STRATEGY_NUMBER_SETTINGS = {
     "min_ob_score": ("حداقل امتیاز OB", 0, 100),
-    "risk_percent": ("ریسک هر معامله درصد", 0.1, 5.0),
     "risk_reward": ("ضریب هدف نهایی R", 0.5, 10.0),
-    "sl_buffer_atr": ("ضریب فاصله حدضرر ATR", 0.0, 2.0),
-    "max_bars_since_touch": ("حداکثر کندل از لمس اولیه OB", 1, 200),
-    "min_choch_body_atr": ("حداقل قدرت تغییر ساختار برحسب ATR", 0.0, 2.0),
-    "min_confirm_body_atr": ("حداقل قدرت کندل تأیید برحسب ATR", 0.0, 2.0),
-    "retest_atr": ("تلورانس پولبک به OB برحسب ATR", 0.0, 2.0),
-    "trendline_ob_distance_atr": ("حداکثر فاصله قیمت خط روند از OB برحسب ATR", 0.05, 3.0),
+    "sl_buffer_atr": ("ضریب فاصله حد ضرر ATR", 0.0, 5.0),
+    "retest_atr": ("تلورانس لمس OB برحسب ATR", 0.0, 2.0),
+    "trendline_ob_distance_atr": ("حداکثر فاصله خط روند تا OB برحسب ATR", 0.05, 3.0),
+    "trendline_retest_atr": ("تلورانس پولبک خط روند برحسب ATR", 0.01, 2.0),
+    "trendline_pullback_max_wait": ("حداکثر انتظار پولبک خط روند (کندل)", 1, 100),
     "atr_len": ("دوره ATR تایم‌فریم ۱۵ دقیقه", 1, 100),
     "max_divergence_lines": ("حداکثر خطوط واگرایی روی نمودار", 1, 100),
-    "rsi_engine_length": ("طول RSI موتور مستقل", 1, 100),
-    "rsi_smooth_length": ("طول هموارسازی RSI", 1, 100),
-    "rsi_bb_length": ("طول خط میانی بولینگر RSI", 1, 100),
-    "rsi_extreme_high": ("اشباع خرید شدید RSI", 60, 100),
-    "rsi_extreme_low": ("اشباع فروش شدید RSI", 0, 40),
-    "rsi_ob_distance_atr": ("فاصله مجاز RSI تا OB برحسب ATR", 0.05, 3.0),
-    "rsi_atr_multiplier": ("ضریب ATR حدضرر RSI", 0.1, 10.0),
-    "confluence_window": ("پنجره هم‌پوشانی سیگنال‌ها (کندل ۱۵ دقیقه)", 1, 100),
-    "full_confluence_risk_mult": ("ضریب ریسک در هم‌گرایی هر سه سیگنال", 0.5, 3.0),
+    "pin_wick_body_ratio": ("نسبت سایه به بدنه پین‌بار", 1.0, 10.0),
 }
-STRATEGY_CHOICE_SETTINGS = {
-    "rsi_smooth_mode": {
-        "none": "NONE", "بدون هموارسازی": "NONE",
-        "ema": "EMA", "sma": "SMA", "rma": "RMA",
-    },
-    "entry_mode": {
-        "any": "ANY", "هر یک": "ANY",
-        "two": "TWO", "دو سیگنال": "TWO",
-        "all": "ALL", "هر سه": "ALL",
-    },
-}
-
 def _strategy_settings_text() -> str:
     cfg = runtime.strategy_config
-    lines = ["⚙️ تنظیمات کلی استراتژی", "وضعیت فعلی:"]
+    lines = ["⚙️ تنظیمات بخش‌های فعال", "وضعیت فعلی:"]
     for key, label in STRATEGY_BOOL_SETTINGS.items():
         lines.append(f"{label}: {'روشن' if getattr(cfg, key) else 'خاموش'}")
     lines += [
-        f"ریسک هر معامله: {cfg.risk_percent:g}٪",
-        f"حالت هم‌گرایی: {cfg.entry_mode} | پنجره: {cfg.confluence_window} کندل ۱۵ دقیقه",
-        f"ضریب ریسک در هم‌گرایی سه‌گانه: {cfg.full_confluence_risk_mult:g}x",
-        f"هدف نهایی تمام مسیرها: {cfg.risk_reward:g}R",
-        f"فاصله حدضرر ATR: {cfg.sl_buffer_atr:g}",
-        f"حداکثر کندل از لمس OB: {cfg.max_bars_since_touch}",
-        f"حداقل امتیاز اعتبار OB: {cfg.min_ob_score}/100",
-        f"حداکثر خطوط واگرایی روی نمودار: {cfg.max_divergence_lines}",
-        f"موتور RSI + بولینگر: {'روشن' if cfg.enable_rsi_engine else 'خاموش'} | RSI {cfg.rsi_engine_length} | هموارسازی {cfg.rsi_smooth_mode}({cfg.rsi_smooth_length})",
-        f"خط میانی بولینگر RSI: {cfg.rsi_bb_length}",
-        f"اشباع شدید: خرید {cfg.rsi_extreme_high} / فروش {cfg.rsi_extreme_low}",
-        f"فیلتر OB هم‌جهت RSI: اجباری | فاصله {cfg.rsi_ob_distance_atr:g} ATR | SMA200: {'روشن' if cfg.use_sma200_filter else 'خاموش'}",
-        f"حدضرر RSI: ATR {cfg.atr_len} × {cfg.rsi_atr_multiplier:g}",
-        "منطق RSI: ابتدا اشباع شدید؛ سپس کراس RSI هموارشده با خط میانی بولینگر",
-        "مسیر OB: تغییر ساختار + پولبک به خود محدوده OB + کندل تأیید (اجباری)",
-        "مسیر خط روند: سه پیوت تأییدشده + اعتبار تماس سوم + شکست + پولبک به خط + کندل تأیید",
+        f"حداقل امتیاز OB: {cfg.min_ob_score}/100",
+        f"هدف نهایی: {cfg.risk_reward:g}R",
+        f"فاصله حد ضرر: {cfg.sl_buffer_atr:g} ATR",
+        f"تلورانس لمس OB: {cfg.retest_atr:g} ATR",
         f"حداکثر فاصله خط روند تا OB: {cfg.trendline_ob_distance_atr:g} ATR",
-        "شکار نقدینگی: عبور سایه از مرز OB و بسته‌شدن دوباره داخل محدوده؛ سپس تأیید کندل",
-        f"قدرت CHoCH: {cfg.min_choch_body_atr:g} ATR",
-        f"قدرت کندل تأیید: {cfg.min_confirm_body_atr:g} ATR",
+        f"تلورانس پولبک خط روند: {cfg.trendline_retest_atr:g} ATR",
+        f"حداکثر انتظار پولبک: {cfg.trendline_pullback_max_wait} کندل",
+        f"حداکثر خطوط واگرایی: {cfg.max_divergence_lines}",
+        f"نسبت سایه پین‌بار: {cfg.pin_wick_body_ratio:g}",
         "",
-        "تغییر روشن/خاموش:",
-        "/strategy enable_trendline_signals on یا off",
-        "/strategy enable_rsi_engine on یا off",
-        "/strategy rsi_smooth_mode ema|sma|rma|none",
-        "/strategy entry_mode any|two|all",
-        "تغییر عددی:",
-        "/strategy risk_percent 1.0",
+        "مسیر OB: لمس محدوده + کندل برگشتی + شکست سقف/کف کندل برگشتی.",
+        "مسیر خط روند: شکست خط + پولبک + کندل تأیید + نزدیکی به OB هم‌جهت.",
+        "واگرایی RSI فقط نمایش و اطلاعات کمکی است؛ فیلتر ورود نیست.",
+        "حد سودها: TP1، TP2 و TP3؛ معاملات فقط در حساب دمو.",
+        "",
+        "نمونه تغییر:",
+        "/strategy enable_rsi_divergence on",
+        "/strategy min_ob_score 70",
         "/strategy risk_reward 2.5",
-        "/strategy rsi_atr_multiplier 1.5",
-        "/strategy confluence_window 12",
-        "/strategy full_confluence_risk_mult 1.0",
-        "نام گزینه‌ها را دقیقاً مانند نمونه وارد کن.",
-        "تنظیمات در SQLite ذخیره می‌شوند و بعد از راه‌اندازی مجدد باقی می‌مانند.",
-        "ورود مستقیم با یک هدف نهایی مطابق Pine؛ حساب دمو و معاملات واقعی خاموش است.",
     ]
     return "\n".join(lines)
+
 
 async def strategy_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _authorized(update, context):
@@ -456,26 +414,16 @@ async def strategy_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) 
             if not minimum <= value <= maximum:
                 raise ValueError(f"مقدار {key} باید بین {minimum} و {maximum} باشد.")
             integer_keys = {
-                "max_bars_since_touch", "trendline_pullback_max_wait", "min_ob_score",
-                "atr_len", "max_divergence_lines", "rsi_engine_length", "rsi_smooth_length",
-                "rsi_bb_length", "rsi_extreme_high", "rsi_extreme_low",
-                "confluence_window",
+                "trendline_pullback_max_wait", "min_ob_score",
+                "atr_len", "max_divergence_lines",
             }
             if key in integer_keys:
                 if not value.is_integer():
                     raise ValueError(f"{key} باید عدد صحیح باشد.")
                 value = int(value)
-        elif key in STRATEGY_CHOICE_SETTINGS:
-            choices = STRATEGY_CHOICE_SETTINGS[key]
-            if raw_value not in choices:
-                raise ValueError(f"مقدار نامعتبر برای {key}. گزینه‌های مجاز: {', '.join(choices)}")
-            value = choices[raw_value]
         else:
             raise ValueError("این گزینه قابل تغییر نیست یا شناخته نشد.")
         updated = replace(cfg, **{key: value})
-        # These two execution constraints are intentionally immutable.
-        updated.require_trendline_pullback = True
-        updated.use_trailing_stop = False
         runtime.strategy_config = updated
         if runtime.storage is not None:
             runtime.storage.save_strategy_config(updated)
