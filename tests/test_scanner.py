@@ -36,14 +36,14 @@ def test_to_candles_skips_malformed_rows_without_aborting():
 
 def test_active_ob_distance_is_zero_inside_zone():
     engine = OrderBlockStrategy("BTC/USDT")
-    engine.order_blocks.append(OrderBlock(1, 105, 100, 1))
+    engine.order_blocks.append(OrderBlock(1, 105, 100, 1, 85))
     assert _active_ob_distance(engine, 102) == 0
 
 
 def test_active_ob_distance_ignores_inactive_or_used_zones():
     engine = OrderBlockStrategy("BTC/USDT")
-    engine.order_blocks.append(OrderBlock(1, 105, 100, 1, active=False))
-    engine.order_blocks.append(OrderBlock(-1, 110, 108, 2, used=True))
+    engine.order_blocks.append(OrderBlock(1, 105, 100, 1, 85, active=False))
+    engine.order_blocks.append(OrderBlock(-1, 110, 108, 2, 85, used=True))
     assert _active_ob_distance(engine, 102) is None
 
 
