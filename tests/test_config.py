@@ -8,6 +8,7 @@ def test_demo_only_is_the_default_and_weex_public_market_data_is_allowed():
 
     assert settings.exchange_id == "weex"
     assert settings.live_trading_enabled is False
+    assert settings.enable_gold_price_report is True
     settings.assert_demo_only()
 
 
