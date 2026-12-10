@@ -173,7 +173,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
             logger.exception("Could not create/send signal chart for %s", signal.symbol)
 
     def on_early_warning(warning: EarlyWarning) -> None:
-        # Only notify after a 15m trendline retest candle has actually touched
+        # Only notify after a confirmed entry-timeframe trendline retest has actually touched
         # an active, direction-aligned order block and confirmed the direction.
         if warning.kind != "TRENDLINE_BREAK_OB_TOUCH":
             return
@@ -241,7 +241,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
                "سیگنال صادر شد؛ معامله دمو به دلیل اشغال همان منبع سیگنال، معامله مخالف یا محدودیت موجودی/مارجین ثبت نشد.")
             + "\nفقط حساب دمو؛ بدون سفارش واقعی."
         )
-        if bot is not None:
+        if telegram_enabled:
             asyncio.run_coroutine_threadsafe(send_signal_photo(signal, position), loop)
 
     def on_pending_event(event: dict) -> None:
