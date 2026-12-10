@@ -23,3 +23,8 @@ def test_demo_only_guard_rejects_non_weex_exchange_adapter():
 
     with pytest.raises(RuntimeError, match="Only the WEEX public market-data adapter"):
         settings.assert_demo_only()
+
+
+def test_entry_timeframe_supports_only_five_and_fifteen_minutes():
+    assert Settings(_env_file=None, timeframe_entry="5m").timeframe_entry_ms == 5 * 60 * 1000
+    assert Settings(_env_file=None, timeframe_entry="15m").timeframe_entry_ms == 15 * 60 * 1000

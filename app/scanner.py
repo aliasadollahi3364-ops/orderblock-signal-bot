@@ -68,19 +68,20 @@ def _ordered_feed(
     bars15: list[Candle],
     since_timestamp: int | None = None,
     position_open: bool = False,
+    entry_timeframe_ms: int = MS_15M,
 ) -> tuple[list[Signal], EarlyWarning | None]:
-    """Replay closed candles chronologically and return signals from newly due 15m bars only."""
+    """Replay closed candles chronologically and emit only the latest closed entry-timeframe bar."""
     events: list[tuple[int, int, Candle]] = []
     events.extend((bar.timestamp + MS_4H, 1, bar) for bar in bars4)
-    events.extend((bar.timestamp + MS_15M, 0, bar) for bar in bars15)
-    # The 15m candle ending at the 4H boundary still belongs to the prior
-    # HTF context; apply the newly confirmed 4H candle to the next 15m bar.
+    events.extend((bar.timestamp + entry_timeframe_ms, 0, bar) for bar in bars15)
+    # The entry candle ending at the 4H boundary belongs to prior HTF context;
+    # apply the newly confirmed 4H candle to the next entry-timeframe candle.
     events.sort(key=lambda event: (event[0], event[1]))
     now_ms = int(time.time() * 1000)
-    completed_15m = [bar for bar in bars15 if bar.timestamp + MS_15M <= now_ms]
-    if not completed_15m:
+    completed_entry_bars = [bar for bar in bars15 if bar.timestamp + entry_timeframe_ms <= now_ms]
+    if not completed_entry_bars:
         return [], None
-    latest_bar_timestamp = completed_15m[-1].timestamp
+    latest_bar_timestamp = completed_entry_bars[-1].timestamp
     new_signals: list[Signal] = []
     latest_new_warning = None
     for close_time, kind, bar in events:
@@ -155,13 +156,28 @@ def _active_ob_distance_atr(
     return min(distances) if distances else None
 
 
-def _scan_interval_seconds(distance_atr: float | None) -> int:
-    """Near OB: every 15m; medium: every 30m; far/no qualifying OB: every 60m."""
+def _strategy_config_for_entry_timeframe(
+    config: StrategyConfig, tick_size: float, entry_timeframe: str,
+) -> StrategyConfig:
+    """Match Pine tfScale: preserve 15m wait durations when running on 5m."""
+    if entry_timeframe not in {"5m", "15m"}:
+        raise ValueError("Entry timeframe must be 5m or 15m.")
+    scale = 3 if entry_timeframe == "5m" else 1
+    return replace(
+        config,
+        min_tick=tick_size,
+        reversal_setup_max_wait=config.reversal_setup_max_wait * scale,
+        trendline_pullback_max_wait=config.trendline_pullback_max_wait * scale,
+    )
+
+
+def _scan_interval_seconds(distance_atr: float | None, entry_timeframe_ms: int = MS_15M) -> int:
+    """Near OB: every entry candle; medium: every 2; far/no OB: every 4."""
     if distance_atr is not None and distance_atr <= 0.75:
-        return MS_15M // 1000
+        return entry_timeframe_ms // 1000
     if distance_atr is not None and distance_atr <= 1.5:
-        return 2 * MS_15M // 1000
-    return 4 * MS_15M // 1000
+        return 2 * entry_timeframe_ms // 1000
+    return 4 * entry_timeframe_ms // 1000
 
 
 class AutomaticScanner:
@@ -175,9 +191,14 @@ class AutomaticScanner:
         on_early_warning: Callable[[EarlyWarning], None] | None = None,
         on_trade_event: Callable[[dict], None] | None = None,
         on_pending_event: Callable[[dict], None] | None = None,
+        entry_timeframe: str = "15m",
     ):
         if universe_limit < 1 or candidate_limit < 1:
             raise ValueError("Scanner limits must be positive.")
+        if entry_timeframe not in {"5m", "15m"}:
+            raise ValueError("Entry timeframe must be 5m or 15m.")
+        self.entry_timeframe = entry_timeframe
+        self.entry_timeframe_ms = int(entry_timeframe[:-1]) * 60 * 1000
         self.market_data = market_data
         self.strategy_config = strategy_config or StrategyConfig()
         self.universe_limit = universe_limit
@@ -220,6 +241,8 @@ class AutomaticScanner:
     def scan_once(self) -> ScanSummary:
         runtime.scanner_state = "SCANNING_MARKETS"
         runtime.last_scan_at = datetime.now(timezone.utc)
+        entry_timeframe = self.entry_timeframe
+        entry_timeframe_ms = self.entry_timeframe_ms
         errors = 0
         # Read the latest persisted Telegram settings once per scan cycle.
         strategy_config = runtime.strategy_config or self.strategy_config
@@ -234,7 +257,7 @@ class AutomaticScanner:
                 log.warning("Manual symbol unavailable on configured exchange: %s", requested)
         markets = manual_markets
 
-        # Replay every newly closed 15m candle for pending setups in chronological
+        # Replay every newly closed entry-timeframe candle for pending setups in chronological
         # order. Looking only at the latest candle can miss a limit touch when
         # scans are delayed or the process was temporarily offline.
         now_ms = int(time.time() * 1000)
@@ -244,10 +267,10 @@ class AutomaticScanner:
                 continue
             try:
                 lookback = max(40, setup.expires_after_bars + 3)
-                rows = self.market_data.fetch_ohlcv(symbol, "15m", lookback)
+                rows = self.market_data.fetch_ohlcv(symbol, entry_timeframe, lookback)
                 bars = _to_candles(rows)
                 for bar in bars:
-                    close_time = bar.timestamp + MS_15M
+                    close_time = bar.timestamp + entry_timeframe_ms
                     event_time = datetime.fromtimestamp(
                         close_time / 1000, timezone.utc
                     ).isoformat()
@@ -376,7 +399,7 @@ class AutomaticScanner:
                 log.exception("Pending limit processing failed for %s", symbol)
 
         # Evaluate every manually added symbol. Do not require an active OB here:
-        # a valid 15m trendline setup is an independent entry path.
+        # a valid trendline setup on the configured entry timeframe is independent.
         market_cache: dict[str, tuple[list[Candle], list[Candle], float, StrategyConfig, float | None, int]] = {}
         selected_markets: list[MarketCandidate] = []
         ob_candidate_count = 0
@@ -387,7 +410,9 @@ class AutomaticScanner:
                 bars4 = _to_candles(self.market_data.fetch_ohlcv(market.symbol, "4h", 220))
                 if len(bars4) < 30:
                     continue
-                symbol_config = replace(strategy_config, min_tick=market.tick_size)
+                symbol_config = _strategy_config_for_entry_timeframe(
+                    strategy_config, market.tick_size, entry_timeframe,
+                )
                 htf_engine = OrderBlockStrategy(market.symbol, symbol_config)
                 for bar in bars4:
                     if bar.timestamp + MS_4H <= now_ms:
@@ -407,7 +432,7 @@ class AutomaticScanner:
                 distance_atr = _active_ob_distance_atr(
                     htf_engine, last_price, symbol_config.min_ob_score,
                 )
-                scan_interval = _scan_interval_seconds(distance_atr)
+                scan_interval = _scan_interval_seconds(distance_atr, entry_timeframe_ms)
                 selected_markets.append(market)
                 market_cache[market.symbol] = (
                     bars4, [], last_price, symbol_config, distance_atr, scan_interval,
@@ -442,7 +467,7 @@ class AutomaticScanner:
                 log.exception("4h screening failed for %s", market.symbol)
 
         signals: list[Signal] = []
-        runtime.scanner_state = "SCANNING_15M"
+        runtime.scanner_state = f"SCANNING_{entry_timeframe.upper()}"
         now_monotonic = time.monotonic()
         for market in selected_markets:
             try:
@@ -452,14 +477,14 @@ class AutomaticScanner:
                 if last_eval is not None and now_monotonic - last_eval < scan_interval:
                     continue
 
-                bars15 = _to_candles(self.market_data.fetch_ohlcv(market.symbol, "15m", 3520))
+                bars15 = _to_candles(self.market_data.fetch_ohlcv(market.symbol, entry_timeframe, 3520))
                 engine = OrderBlockStrategy(market.symbol, symbol_config)
                 previous_bar = self._last_strategy_bar.get(market.symbol)
                 candle_signals, early_warning = _ordered_feed(
                     engine, bars4, bars15, since_timestamp=previous_bar,
-                    position_open=False,
+                    position_open=False, entry_timeframe_ms=entry_timeframe_ms,
                 )
-                completed_bars = [bar for bar in bars15 if bar.timestamp + MS_15M <= now_ms]
+                completed_bars = [bar for bar in bars15 if bar.timestamp + entry_timeframe_ms <= now_ms]
                 if completed_bars:
                     self._last_strategy_bar[market.symbol] = completed_bars[-1].timestamp
                     self._last_strategy_eval_at[market.symbol] = now_monotonic
@@ -489,7 +514,7 @@ class AutomaticScanner:
                         self.on_signal(signal)
             except Exception:
                 errors += 1
-                log.exception("15m strategy evaluation failed for %s", market.symbol)
+                log.exception("%s strategy evaluation failed for %s", entry_timeframe, market.symbol)
 
         # The former standalone radar now feeds the main scanner's priority tiers.
         # Keep /radar informational, but do not run a second market-data polling loop.
@@ -501,17 +526,17 @@ class AutomaticScanner:
             open_by_symbol.setdefault(position.symbol, []).append(position)
         for symbol, positions in open_by_symbol.items():
             try:
-                rows = self.market_data.fetch_ohlcv(symbol, "15m", 2)
+                rows = self.market_data.fetch_ohlcv(symbol, entry_timeframe, 2)
                 bars = _to_candles(rows)
                 if not bars:
                     continue
                 now_ms = int(time.time() * 1000)
                 bar = next((item for item in reversed(bars)
-                            if item.timestamp + MS_15M <= now_ms), None)
+                            if item.timestamp + entry_timeframe_ms <= now_ms), None)
                 if bar is None:
                     continue
-                event_time = datetime.fromtimestamp((bar.timestamp + MS_15M) / 1000, timezone.utc).isoformat()
-                close_time = bar.timestamp + MS_15M
+                event_time = datetime.fromtimestamp((bar.timestamp + entry_timeframe_ms) / 1000, timezone.utc).isoformat()
+                close_time = bar.timestamp + entry_timeframe_ms
                 for position in positions:
                     # Per-trade candle cursor: a pending OB position may already
                     # have been managed in the pending-setup replay above.
@@ -585,11 +610,11 @@ class AutomaticScanner:
             time.sleep(max(1, interval_seconds - (time.monotonic() - started)))
 
 
-def open_demo_from_signal(signal: Signal):
+def open_demo_from_signal(signal: Signal, entry_timeframe_ms: int = MS_15M):
     """Open a risk-sized internal demo position with the Pine final target; no exchange orders."""
     side = Side.LONG if signal.side == "BUY" else Side.SHORT
     try:
-        entry_time = datetime.fromtimestamp((signal.timestamp + MS_15M) / 1000, timezone.utc).isoformat()
+        entry_time = datetime.fromtimestamp((signal.timestamp + entry_timeframe_ms) / 1000, timezone.utc).isoformat()
         position = runtime.account.open_position(
             signal.symbol, side, signal.entry, signal.stop, opened_at=entry_time,
             risk_percent=runtime.strategy_config.risk_percent * signal.risk_multiplier,

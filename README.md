@@ -31,6 +31,10 @@ The bot is intentionally limited to these strategy and market features:
 
 ## Scanner and runtime support
 
+- The crypto entry timeframe is configurable as `5m` or `15m` through `TIMEFRAME_ENTRY`; unsupported values are rejected.
+- Dedicated launchers keep deployments separate: HOKAS uses `python deploy/hokas/main.py` (15m), and Botkeep uses `python deploy/botkeep/main.py` (5m).
+- Both launchers use the same strategy implementation, but each hosting service retains its own SQLite database, manual symbols, demo account and history. Never copy one host's database into the other.
+
 - Only manually selected WEEX symbols are scanned; the manual symbol list is persisted.
 - The integrated 4H OB radar changes scan priority by distance to an eligible OB; it does not change entry rules.
 - Market data is read from WEEX public endpoints. No live order is submitted.
