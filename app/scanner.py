@@ -70,18 +70,18 @@ def _ordered_feed(
     position_open: bool = False,
     entry_timeframe_ms: int = entry_timeframe_ms,
 ) -> tuple[list[Signal], EarlyWarning | None]:
-    """Replay closed candles chronologically and return signals from newly due 15m bars only."""
+    """Replay closed candles chronologically and emit only the latest closed entry-timeframe bar."""
     events: list[tuple[int, int, Candle]] = []
     events.extend((bar.timestamp + MS_4H, 1, bar) for bar in bars4)
     events.extend((bar.timestamp + entry_timeframe_ms, 0, bar) for bar in bars15)
-    # The 15m candle ending at the 4H boundary still belongs to the prior
-    # HTF context; apply the newly confirmed 4H candle to the next 15m bar.
+    # The entry candle ending at the 4H boundary belongs to prior HTF context;
+    # apply the newly confirmed 4H candle to the next entry-timeframe candle.
     events.sort(key=lambda event: (event[0], event[1]))
     now_ms = int(time.time() * 1000)
-    completed_15m = [bar for bar in bars15 if bar.timestamp + entry_timeframe_ms <= now_ms]
-    if not completed_15m:
+    completed_entry_bars = [bar for bar in bars15 if bar.timestamp + entry_timeframe_ms <= now_ms]
+    if not completed_entry_bars:
         return [], None
-    latest_bar_timestamp = completed_15m[-1].timestamp
+    latest_bar_timestamp = completed_entry_bars[-1].timestamp
     new_signals: list[Signal] = []
     latest_new_warning = None
     for close_time, kind, bar in events:
@@ -154,6 +154,21 @@ def _active_ob_distance_atr(
         )
         distances.append(distance)
     return min(distances) if distances else None
+
+
+def _strategy_config_for_entry_timeframe(
+    config: StrategyConfig, tick_size: float, entry_timeframe: str,
+) -> StrategyConfig:
+    """Match Pine tfScale: preserve 15m wait durations when running on 5m."""
+    if entry_timeframe not in {"5m", "15m"}:
+        raise ValueError("Entry timeframe must be 5m or 15m.")
+    scale = 3 if entry_timeframe == "5m" else 1
+    return replace(
+        config,
+        min_tick=tick_size,
+        reversal_setup_max_wait=config.reversal_setup_max_wait * scale,
+        trendline_pullback_max_wait=config.trendline_pullback_max_wait * scale,
+    )
 
 
 def _scan_interval_seconds(distance_atr: float | None, entry_timeframe_ms: int = MS_15M) -> int:
@@ -242,7 +257,7 @@ class AutomaticScanner:
                 log.warning("Manual symbol unavailable on configured exchange: %s", requested)
         markets = manual_markets
 
-        # Replay every newly closed 15m candle for pending setups in chronological
+        # Replay every newly closed entry-timeframe candle for pending setups in chronological
         # order. Looking only at the latest candle can miss a limit touch when
         # scans are delayed or the process was temporarily offline.
         now_ms = int(time.time() * 1000)
@@ -384,7 +399,7 @@ class AutomaticScanner:
                 log.exception("Pending limit processing failed for %s", symbol)
 
         # Evaluate every manually added symbol. Do not require an active OB here:
-        # a valid 15m trendline setup is an independent entry path.
+        # a valid trendline setup on the configured entry timeframe is independent.
         market_cache: dict[str, tuple[list[Candle], list[Candle], float, StrategyConfig, float | None, int]] = {}
         selected_markets: list[MarketCandidate] = []
         ob_candidate_count = 0
@@ -395,12 +410,8 @@ class AutomaticScanner:
                 bars4 = _to_candles(self.market_data.fetch_ohlcv(market.symbol, "4h", 220))
                 if len(bars4) < 30:
                     continue
-                scale = 3 if entry_timeframe == "5m" else 1
-                symbol_config = replace(
-                    strategy_config,
-                    min_tick=market.tick_size,
-                    reversal_setup_max_wait=strategy_config.reversal_setup_max_wait * scale,
-                    trendline_pullback_max_wait=strategy_config.trendline_pullback_max_wait * scale,
+                symbol_config = _strategy_config_for_entry_timeframe(
+                    strategy_config, market.tick_size, entry_timeframe,
                 )
                 htf_engine = OrderBlockStrategy(market.symbol, symbol_config)
                 for bar in bars4:
