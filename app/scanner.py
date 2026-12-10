@@ -68,7 +68,7 @@ def _ordered_feed(
     bars15: list[Candle],
     since_timestamp: int | None = None,
     position_open: bool = False,
-    entry_timeframe_ms: int = entry_timeframe_ms,
+    entry_timeframe_ms: int = MS_15M,
 ) -> tuple[list[Signal], EarlyWarning | None]:
     """Replay closed candles chronologically and emit only the latest closed entry-timeframe bar."""
     events: list[tuple[int, int, Candle]] = []
