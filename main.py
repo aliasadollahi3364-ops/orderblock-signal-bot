@@ -122,7 +122,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
         if not telegram_enabled:
             return
         try:
-            rows = await asyncio.to_thread(market_data.fetch_ohlcv, signal.symbol, "15m", 80)
+            rows = await asyncio.to_thread(market_data.fetch_ohlcv, signal.symbol, settings.timeframe_entry, 80)
             entry = position.entry if position is not None else signal.entry
             stop = position.stop if position is not None else signal.stop
             direction = 1 if signal.side == "BUY" else -1
@@ -137,7 +137,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
                 divergence_lines=signal.divergence_lines,
             )
             entry_time = datetime.fromtimestamp(
-                (signal.timestamp + 15 * 60 * 1000) / 1000, timezone.utc
+                (signal.timestamp + settings.timeframe_entry_ms) / 1000, timezone.utc
             ).strftime("%Y-%m-%d %H:%M:%S UTC")
             rsi_label = {
                 "BULLISH": "واگرایی صعودی؛ نمایش کمکی",
@@ -188,7 +188,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
         tp2 = entry + direction * risk * second_r
         tp3 = entry + direction * risk * rr
         confirmed_at = datetime.fromtimestamp(
-            (warning.timestamp + 15 * 60 * 1000) / 1000, timezone.utc
+            (warning.timestamp + settings.timeframe_entry_ms) / 1000, timezone.utc
         ).strftime("%Y-%m-%d %H:%M:%S UTC")
         rsi_label = {
             "BULLISH": "واگرایی صعودی",
@@ -200,7 +200,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
         }.get(warning.rsi_divergence, "نامشخص")
         notify(
             f"🚨 هشدار شکست خط روند + برخورد به اردربلاک | {warning.symbol}\n"
-            f"جهت: {warning.side} | تایم‌فریم: ۱۵ دقیقه\n"
+            f"جهت: {warning.side} | تایم‌فریم: {settings.timeframe_entry}\n"
             f"وضعیت اردربلاک: برخورد واقعی کندل تأییدشده به محدوده اردربلاک هم‌جهت\n"
             f"واگرایی RSI: {rsi_label}"
             + (f" | RSI: {warning.rsi_value:.1f}" if warning.rsi_value is not None else "")
@@ -216,7 +216,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
 
     def on_signal(signal) -> None:
         # Each source may own one independent same-direction demo trade per symbol.
-        position = open_demo_from_signal(signal)
+        position = open_demo_from_signal(signal, settings.timeframe_entry_ms)
         entry = position.entry if position is not None else signal.entry
         stop = position.stop if position is not None else signal.stop
         direction = 1 if signal.side == "BUY" else -1
@@ -235,7 +235,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
             f"TP1: {format_price(tp1)}\nTP2: {format_price(tp2)}\nTP3: {format_price(tp3)}\n"
             + (rate_source_line() + "\n" if rate_source_line() else "")
             + (f"امتیاز اعتبار OB: {signal.ob_score:g}/100\n" if signal.ob_score is not None else "")
-            + f"زمان: {datetime.fromtimestamp((signal.timestamp + 15 * 60 * 1000) / 1000, timezone.utc).isoformat()}\n"
+            + f"زمان: {datetime.fromtimestamp((signal.timestamp + settings.timeframe_entry_ms) / 1000, timezone.utc).isoformat()}\n"
             + f"واگرایی RSI: {signal.rsi_divergence} | RSI: {signal.rsi_value}\n"
             + ("معامله مستقل در حساب دمو ثبت شد." if position is not None else
                "سیگنال صادر شد؛ معامله دمو به دلیل اشغال همان منبع سیگنال، معامله مخالف یا محدودیت موجودی/مارجین ثبت نشد.")
@@ -340,8 +340,9 @@ async def run_crypto_scanner(settings: Settings) -> None:
         on_early_warning=on_early_warning,
         on_trade_event=on_trade_event,
         on_pending_event=on_pending_event,
+        entry_timeframe=settings.timeframe_entry,
     )
-    logger.info("Pine strategy scanner started; manual symbols only; demo-only.")
+    logger.info("Pine strategy scanner started on %s; manual symbols only; demo-only.", settings.timeframe_entry)
     try:
         await asyncio.to_thread(scanner.run_forever, settings.scan_interval_seconds)
     finally:
