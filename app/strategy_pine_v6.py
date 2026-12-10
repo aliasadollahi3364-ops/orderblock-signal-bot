@@ -262,6 +262,10 @@ class OrderBlockStrategy:
             raise ValueError("15m candles must be strictly chronological.")
         self.last_early_warning=None; bars=self.candles15; prev_close=bars[-1].close if bars else None
         bars.append(candle);idx=len(bars)-1
+        # Keep RSI divergence state current on every confirmed entry-timeframe candle.
+        # It is annotation/confirmation context only and never gates an OB or trendline entry.
+        self._update_rsi(candle.close)
+        self._update_divergence(bars,idx)
         self._tr15.append(_tr(candle,prev_close))
         if len(self._tr15)==self.cfg.atr_len:self._atr15_value=sum(self._tr15)/self.cfg.atr_len
         elif len(self._tr15)>self.cfg.atr_len and self._atr15_value is not None:self._atr15_value=(self._atr15_value*(self.cfg.atr_len-1)+self._tr15[-1])/self.cfg.atr_len
