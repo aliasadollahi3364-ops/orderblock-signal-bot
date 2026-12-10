@@ -26,14 +26,14 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("orderblock-signal-bot")
 
 
-async def run_telegram(token: str, chat_id: str) -> None:
+async def run_telegram(token: str, chat_id: str, enable_gold_price_report: bool = True) -> None:
     if not token or not chat_id:
         logger.warning("Telegram disabled: configure TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID.")
         await asyncio.Event().wait()
         return
     delay = 2
     while True:
-        application = build_telegram_application(token, chat_id)
+        application = build_telegram_application(token, chat_id, enable_gold_price_report)
         try:
             await application.initialize()
             await application.start()
@@ -426,7 +426,7 @@ async def main() -> None:
     server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, log_level="info"))
     background_tasks = [
         server.serve(),
-        run_telegram(settings.telegram_bot_token, settings.telegram_chat_id),
+        run_telegram(settings.telegram_bot_token, settings.telegram_chat_id, settings.enable_gold_price_report),
         run_crypto_scanner(settings),
     ]
     if settings.enable_gold_price_report:
