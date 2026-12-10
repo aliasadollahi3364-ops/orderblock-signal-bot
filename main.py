@@ -153,7 +153,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
             caption = (
                 f"📣 سیگنال استراتژی | {signal.symbol}\n"
                 f"جهت: {signal.side} | روش: {method_caption}\n"
-                f"واگرایی RSI: {rsi_label}"
+                f"تأیید کمکی RSI: {rsi_label}"
                 + (f" | RSI: {signal.rsi_value:.1f}" if signal.rsi_value is not None else "")
                 + "\n"
                 f"ورود: {format_price(entry)}\nحد ضرر: {format_price(stop)}\n"
@@ -202,7 +202,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
             f"🚨 هشدار شکست خط روند + برخورد به اردربلاک | {warning.symbol}\n"
             f"جهت: {warning.side} | تایم‌فریم: {settings.timeframe_entry}\n"
             f"وضعیت اردربلاک: برخورد واقعی کندل تأییدشده به محدوده اردربلاک هم‌جهت\n"
-            f"واگرایی RSI: {rsi_label}"
+            f"تأیید کمکی RSI: {rsi_label}"
             + (f" | RSI: {warning.rsi_value:.1f}" if warning.rsi_value is not None else "")
             + "\n"
             f"ورود پیشنهادی: {format_price(entry)}\n"
