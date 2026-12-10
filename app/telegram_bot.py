@@ -15,21 +15,26 @@ from app.strategy_pine_v6 import StrategyConfig
 logger = logging.getLogger(__name__)
 TEMP_MESSAGE_TTL_SECONDS = 120
 
-MAIN_MENU = ReplyKeyboardMarkup(
-    [
+def _main_menu(enable_gold_price_report: bool = True) -> ReplyKeyboardMarkup:
+    rows = [
         ["/status", "/demo"],
         ["/open", "/stats"],
         ["/history", "/panel"],
         ["/symbols", "/add", "/remove"],
         ["/radar"],
-        ["🥇 نرخ لحظه‌ای طلا"],
+    ]
+    if enable_gold_price_report:
+        rows.append(["🥇 نرخ لحظه‌ای طلا"])
+    rows.extend([
         ["⚙️ تنظیمات کلی استراتژی"],
         ["/help", "/menu"],
-    ],
-    resize_keyboard=True,
-    is_persistent=True,
-    input_field_placeholder="یک بخش را انتخاب کن...",
-)
+    ])
+    return ReplyKeyboardMarkup(
+        rows,
+        resize_keyboard=True,
+        is_persistent=True,
+        input_field_placeholder="یک بخش را انتخاب کن...",
+    )
 
 
 async def _delete_later(bot, chat_id: int, message_id: int) -> None:
@@ -74,7 +79,7 @@ def _account_text() -> str:
 
 async def menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _authorized(update, context):
-        await _reply_temporary(update, context, "🏠 منوی اصلی\nبخش موردنظر را انتخاب کن.", reply_markup=MAIN_MENU)
+        await _reply_temporary(update, context, "🏠 منوی اصلی\nبخش موردنظر را انتخاب کن.", reply_markup=_main_menu(context.application.bot_data.get("enable_gold_price_report", True)))
 
 
 async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -84,7 +89,10 @@ async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if text == "⚙️ تنظیمات کلی استراتژی":
         await strategy_settings(update, context)
     elif text == "🥇 نرخ لحظه‌ای طلا":
-        await gold_price(update, context)
+        if context.application.bot_data.get("enable_gold_price_report", True):
+            await gold_price(update, context)
+        else:
+            await _reply_temporary(update, context, "گزارش طلا در این ربات غیرفعال است.")
     elif text:
         # Legacy-friendly flow: sending a coin name as plain text adds it.
         await _add_symbol_requested(update, context, text)
@@ -453,19 +461,25 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         )
 
 
-def build_telegram_application(token: str, allowed_chat_id: str) -> Application:
+def build_telegram_application(
+    token: str, allowed_chat_id: str, enable_gold_price_report: bool = True,
+) -> Application:
     if not allowed_chat_id:
         raise ValueError("TELEGRAM_CHAT_ID is required to restrict bot access.")
     application = ApplicationBuilder().token(token).build()
     application.bot_data["allowed_chat_id"] = allowed_chat_id
-    for command, callback in (
+    application.bot_data["enable_gold_price_report"] = enable_gold_price_report
+    commands = [
         ("start", start), ("menu", menu), ("status", status),
         ("demo", demo), ("open", open_positions), ("panel", demo_panel),
         ("history", trade_history), ("stats", stats), ("help", help_command),
         ("radar", radar_watchlist),
         ("add", add_symbol), ("remove", remove_symbol), ("symbols", list_symbols),
-        ("strategy", strategy_settings), ("goldprice", gold_price),
-    ):
+        ("strategy", strategy_settings),
+    ]
+    if enable_gold_price_report:
+        commands.append(("goldprice", gold_price))
+    for command, callback in commands:
         application.add_handler(CommandHandler(command, callback))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, menu_router))
     return application
