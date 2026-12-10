@@ -26,14 +26,14 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("orderblock-signal-bot")
 
 
-async def run_telegram(token: str, chat_id: str) -> None:
+async def run_telegram(token: str, chat_id: str, enable_gold_price_report: bool = True) -> None:
     if not token or not chat_id:
         logger.warning("Telegram disabled: configure TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID.")
         await asyncio.Event().wait()
         return
     delay = 2
     while True:
-        application = build_telegram_application(token, chat_id)
+        application = build_telegram_application(token, chat_id, enable_gold_price_report)
         try:
             await application.initialize()
             await application.start()
@@ -153,7 +153,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
             caption = (
                 f"📣 سیگنال استراتژی | {signal.symbol}\n"
                 f"جهت: {signal.side} | روش: {method_caption}\n"
-                f"واگرایی RSI: {rsi_label}"
+                f"تأیید کمکی RSI: {rsi_label}"
                 + (f" | RSI: {signal.rsi_value:.1f}" if signal.rsi_value is not None else "")
                 + "\n"
                 f"ورود: {format_price(entry)}\nحد ضرر: {format_price(stop)}\n"
@@ -202,7 +202,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
             f"🚨 هشدار شکست خط روند + برخورد به اردربلاک | {warning.symbol}\n"
             f"جهت: {warning.side} | تایم‌فریم: {settings.timeframe_entry}\n"
             f"وضعیت اردربلاک: برخورد واقعی کندل تأییدشده به محدوده اردربلاک هم‌جهت\n"
-            f"واگرایی RSI: {rsi_label}"
+            f"تأیید کمکی RSI: {rsi_label}"
             + (f" | RSI: {warning.rsi_value:.1f}" if warning.rsi_value is not None else "")
             + "\n"
             f"ورود پیشنهادی: {format_price(entry)}\n"
@@ -424,12 +424,16 @@ async def main() -> None:
     runtime.strategy_config = replace(store.load_strategy_config(), enable_rsi_divergence=True)
     store.save_strategy_config(runtime.strategy_config)
     server = uvicorn.Server(uvicorn.Config(app, host=settings.host, port=settings.port, log_level="info"))
-    await asyncio.gather(
+    background_tasks = [
         server.serve(),
-        run_telegram(settings.telegram_bot_token, settings.telegram_chat_id),
+        run_telegram(settings.telegram_bot_token, settings.telegram_chat_id, settings.enable_gold_price_report),
         run_crypto_scanner(settings),
-        run_gold_price_report(settings),
-    )
+    ]
+    if settings.enable_gold_price_report:
+        background_tasks.append(run_gold_price_report(settings))
+    else:
+        logger.info("18K gold price/bubble report disabled by configuration.")
+    await asyncio.gather(*background_tasks)
 
 
 if __name__ == "__main__":
