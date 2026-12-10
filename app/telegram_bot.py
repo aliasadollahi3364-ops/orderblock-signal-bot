@@ -128,7 +128,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "ربات آماده است. استراتژی اصلی اردربلاک و خط روند فعال است.\n"
             "برای افزودن ارز فقط نام آن را بفرست، مثلاً BTC یا RENDER؛ فهرست: /symbols | حذف: /remove BTCUSDT\n"
             "ورودها مستقیم و فقط در حساب دمو هستند؛ معامله واقعی خاموش است.",
-            reply_markup=MAIN_MENU,
+            reply_markup=_main_menu(context.application.bot_data.get("enable_gold_price_report", True)),
         )
 
 
@@ -457,7 +457,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             "/strategy - تنظیمات کلی استراتژی\n"
             "/strategy نام_گزینه on|off|عدد - تغییر تنظیم\n"
             "/menu - منوی اصلی\n/help - راهنما",
-            reply_markup=MAIN_MENU,
+            reply_markup=_main_menu(context.application.bot_data.get("enable_gold_price_report", True)),
         )
 
 
