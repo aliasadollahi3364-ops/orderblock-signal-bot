@@ -13,6 +13,8 @@ configured = os.environ.get("TIMEFRAME_ENTRY")
 if configured not in (None, "5m"):
     raise RuntimeError("Botkeep launcher is fixed to TIMEFRAME_ENTRY=5m.")
 os.environ["TIMEFRAME_ENTRY"] = "5m"
+# Botkeep is crypto-only: do not start the 18K gold price/bubble reporter.
+os.environ["ENABLE_GOLD_PRICE_REPORT"] = "false"
 
 from main import main  # noqa: E402
 
