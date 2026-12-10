@@ -1,7 +1,7 @@
 import pytest
 from app.demo import DemoAccount, Side
 from app.scanner import (
-    MS_15M, _active_ob_distance, _closed_trade_record, _scan_interval_seconds,
+    _active_ob_distance, _closed_trade_record, _scan_interval_seconds,
     _strategy_config_for_entry_timeframe, _to_candles, AutomaticScanner,
 )
 from app.strategy_pine_v6 import Candle, OrderBlock, OrderBlockStrategy, StrategyConfig
@@ -737,3 +737,35 @@ def test_five_minute_strategy_scales_pine_wait_windows_but_not_indicator_lengths
 def test_scanner_rejects_unsupported_entry_timeframes():
     with pytest.raises(ValueError, match="5m or 15m"):
         AutomaticScanner(object(), entry_timeframe="1m")
+
+
+def test_ordered_feed_uses_five_minute_close_boundaries(monkeypatch):
+    from app.scanner import _ordered_feed
+
+    five_minutes = 5 * 60 * 1000
+
+    class RecordingEngine:
+        last_early_warning = None
+
+        def __init__(self):
+            self.entry_bars = []
+
+        def on_4h_close(self, candle):
+            pass
+
+        def on_15m_close_all(self, candle, allow_entries=True):
+            self.entry_bars.append(candle.timestamp)
+            return []
+
+    monkeypatch.setattr("app.scanner.time.time", lambda: 10 * five_minutes / 1000)
+    engine = RecordingEngine()
+    bars = [
+        Candle(0, 100, 101, 99, 100),
+        Candle(five_minutes, 100, 102, 99, 101),
+    ]
+
+    signals, warning = _ordered_feed(engine, [], bars, entry_timeframe_ms=five_minutes)
+
+    assert engine.entry_bars == [0, five_minutes]
+    assert signals == []
+    assert warning is None
