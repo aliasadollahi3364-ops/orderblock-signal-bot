@@ -60,9 +60,12 @@ def test_order_block_entry_uses_reversal_candle_then_break_without_choch():
     assert ob.reversal_level == 100.0
     assert ob.reversal_extreme == 97.8
 
+    # An opposing RSI divergence is informational only: it must not block this valid OB entry.
+    engine._bearish_divergence_bar = 0
     # Entry follows only after a later confirmed close above the reversal high.
     signal = engine.on_15m_close(bar(3, 99.2, 100.8, 98.7, 100.5))
     assert signal is not None
+    assert signal.rsi_divergence == "OPPOSING_BEARISH"
     assert signal.method == "ORDER_BLOCK"
     assert signal.side == "BUY"
     assert signal.stop < ob.reversal_extreme
@@ -165,3 +168,40 @@ def test_divergence_is_kept_enabled_by_default():
     assert cfg.enable_rsi_divergence is True
     assert cfg.rsi_length == 14
     assert cfg.divergence_pivot_length == 5
+
+
+
+def test_rsi_divergence_state_updates_on_each_confirmed_candle_before_atr_is_ready():
+    cfg = StrategyConfig(atr_len=100, rsi_length=2, divergence_pivot_length=1)
+    engine = OrderBlockStrategy("BTC/USDT", cfg)
+
+    candles = [
+        bar(1, 100.0, 101.0, 99.0, 100.0),
+        bar(2, 100.0, 102.0, 99.5, 101.0),
+        bar(3, 101.0, 101.5, 98.5, 99.0),
+        bar(4, 99.0, 103.0, 98.8, 102.0),
+    ]
+    for candle in candles:
+        assert engine.on_15m_close(candle) is None
+
+    assert len(engine._rsi_values) == len(candles)
+    assert any(value is not None for value in engine._rsi_values)
+
+
+def test_rsi_bullish_divergence_is_detected_from_confirmed_price_and_rsi_pivots():
+    cfg = StrategyConfig(divergence_pivot_length=1)
+    engine = OrderBlockStrategy("BTC/USDT", cfg)
+    bars = [
+        bar(1, 10.0, 11.0, 9.0, 10.0),
+        bar(2, 9.0, 10.0, 8.0, 9.0),
+        bar(3, 9.0, 11.0, 9.0, 10.0),
+    ]
+    engine._rsi_values = [40.0, 50.0, 60.0]
+    engine._previous_divergence_price_low = 10.0
+    engine._previous_rsi_pivot_low = 40.0
+    engine._previous_divergence_low_time = 0
+
+    engine._update_divergence(bars, 2)
+
+    assert engine._bullish_divergence_bar == 2
+    assert engine._divergence_lines[-1] == (0, 10.0, 2, 8.0, "BULLISH")
