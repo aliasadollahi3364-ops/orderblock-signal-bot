@@ -10,4 +10,4 @@ This folder is the dedicated Botkeep entrypoint. It starts the shared bot applic
 - Keep Telegram credentials in Botkeep environment settings, never in Git.
 - Live trading remains disabled.
 
-The gold price/bubble report and TP management are unchanged.
+The 18K gold price/bubble report is disabled for Botkeep. Crypto TP1/TP2/TP3 management is unchanged.
