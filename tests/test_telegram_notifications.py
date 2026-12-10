@@ -79,3 +79,18 @@ def test_closed_position_notification_includes_entry_exit_outcome_and_net_pnl():
         "2026-11-28T12:00:00+00:00", "معاملات واقعی خاموش",
     ):
         assert expected in message
+
+
+
+def test_botkeep_telegram_menu_and_commands_hide_gold_when_disabled():
+    from app.telegram_bot import _main_menu, build_telegram_application
+
+    application = build_telegram_application("123456:TEST_TOKEN", "123456", enable_gold_price_report=False)
+    registered_handlers = [handler for group in application.handlers.values() for handler in group]
+    assert not any("goldprice" in getattr(handler, "commands", set()) for handler in registered_handlers)
+    assert application.bot_data["enable_gold_price_report"] is False
+    assert all(
+        "طلا" not in button.text
+        for row in _main_menu(False).keyboard
+        for button in row
+    )
