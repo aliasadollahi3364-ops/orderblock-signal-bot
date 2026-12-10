@@ -19,11 +19,11 @@ The bot is intentionally limited to these strategy and market features:
 3. **RSI divergence**
    - Bullish and bearish divergence are calculated and displayed on signal charts/notifications.
    - Divergence is informational only; it does not create an independent trade or block an OB/trendline entry.
-4. **18K gold price and bubble report**
-   - Fetches the current 18K gram price from NerkhAra.
+4. **18K gold price and bubble report (HOKAS only)**
+   - HOKAS fetches the current 18K gram price from NerkhAra. Botkeep disables this report at its dedicated launcher.
    - Reports the estimated bubble and the price after subtracting the bubble from the market price.
    - This is display-only: there is no independent gold entry, stop, target, or trade engine.
-   - The periodic Telegram report is sent every two hours; `/goldprice` fetches the latest price on demand.
+   - HOKAS sends the periodic Telegram report every two hours; `/goldprice` fetches the latest price on demand. Botkeep does not start the gold reporter.
 5. **Trade targets**
    - Crypto demo positions use TP1, TP2 and TP3.
    - TP1 is 1R, TP2 is 2R, and TP3 follows the configured final risk/reward target.
