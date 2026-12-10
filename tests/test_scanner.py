@@ -1,7 +1,10 @@
 import pytest
 from app.demo import DemoAccount, Side
-from app.scanner import _active_ob_distance, _closed_trade_record, _to_candles
-from app.strategy_pine_v6 import Candle, OrderBlock, OrderBlockStrategy
+from app.scanner import (
+    MS_15M, _active_ob_distance, _closed_trade_record, _scan_interval_seconds,
+    _strategy_config_for_entry_timeframe, _to_candles, AutomaticScanner,
+)
+from app.strategy_pine_v6 import Candle, OrderBlock, OrderBlockStrategy, StrategyConfig
 
 
 def test_to_candles_sorts_and_deduplicates_exchange_rows():
@@ -704,3 +707,33 @@ def test_ordered_feed_suppresses_latest_entry_when_symbol_position_is_open(monke
     )
     assert available_signals == [MS_15M]
     assert available_engine.entry_permissions == [(0, True), (MS_15M, True)]
+
+
+def test_scan_intervals_follow_the_selected_entry_timeframe():
+    five_minutes = 5 * 60 * 1000
+    fifteen_minutes = 15 * 60 * 1000
+
+    assert _scan_interval_seconds(0.5, five_minutes) == 5 * 60
+    assert _scan_interval_seconds(1.0, five_minutes) == 10 * 60
+    assert _scan_interval_seconds(2.0, five_minutes) == 20 * 60
+    assert _scan_interval_seconds(0.5, fifteen_minutes) == 15 * 60
+    assert _scan_interval_seconds(1.0, fifteen_minutes) == 30 * 60
+    assert _scan_interval_seconds(2.0, fifteen_minutes) == 60 * 60
+
+
+def test_five_minute_strategy_scales_pine_wait_windows_but_not_indicator_lengths():
+    base = StrategyConfig()
+    five = _strategy_config_for_entry_timeframe(base, 0.001, "5m")
+    fifteen = _strategy_config_for_entry_timeframe(base, 0.001, "15m")
+
+    assert five.reversal_setup_max_wait == base.reversal_setup_max_wait * 3
+    assert five.trendline_pullback_max_wait == base.trendline_pullback_max_wait * 3
+    assert five.pivot15 == base.pivot15
+    assert five.atr_len == base.atr_len
+    assert fifteen.reversal_setup_max_wait == base.reversal_setup_max_wait
+    assert fifteen.trendline_pullback_max_wait == base.trendline_pullback_max_wait
+
+
+def test_scanner_rejects_unsupported_entry_timeframes():
+    with pytest.raises(ValueError, match="5m or 15m"):
+        AutomaticScanner(object(), entry_timeframe="1m")
