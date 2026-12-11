@@ -72,7 +72,7 @@ def test_two_limit_fills_use_one_average_entry_and_shared_targets():
     assert [event['type'] for event in events] == ['TP1']
     assert position.tp1_done is True
     assert position.stop == pytest.approx(expected_entry)
-    assert position.quantity_remaining == pytest.approx(position.quantity_initial)
+    assert position.quantity_remaining == pytest.approx(position.quantity_initial * 0.67)
 
 def test_pine_risk_sized_entry_executes_three_partial_targets():
     account = DemoAccount(fee_rate=0)
@@ -130,14 +130,14 @@ def test_targets_close_33_percent_each_and_advance_one_stage_per_bar():
     assert position.tp3 == pytest.approx(105.0)
 
 
-def test_pine_risk_sized_short_uses_one_final_target_below_entry():
+def test_pine_risk_sized_short_uses_three_targets_below_entry():
     account = DemoAccount(fee_rate=0)
     position = account.open_position(
         "ETH/USDT", Side.SHORT, 100.0, 102.0,
         risk_percent=1.0, risk_reward=2.5,
     )
     assert position.tp3 == pytest.approx(95.0)
-    assert position.single_target is True
+    assert position.single_target is False
 
 
 def test_pine_risk_sized_short_executes_three_partial_targets():
@@ -164,15 +164,16 @@ def test_pine_risk_sized_short_executes_three_partial_targets():
     assert position.quantity_remaining == pytest.approx(0.0)
 
 
-def test_pine_risk_sized_trade_does_not_move_stop_at_informational_1r_level():
+def test_pine_risk_sized_trade_moves_stop_after_executing_tp1():
     account = DemoAccount(fee_rate=0)
     position = account.open_position(
         "BTC/USDT", Side.LONG, 100.0, 98.0,
         risk_percent=1.0, risk_reward=2.5,
     )
     events = account.process_candle(high=102.1, low=101.0, symbol="BTC/USDT")
-    assert events == []
-    assert position.stop == pytest.approx(98.0)
+    assert [event["type"] for event in events] == ["TP1"]
+    assert position.stop == pytest.approx(100.0)
+    assert position.quantity_remaining == pytest.approx(position.quantity_initial * 0.67)
     assert position.closed is False
 
 
@@ -289,15 +290,15 @@ def test_sqlite_does_not_enable_unimplemented_demo_trailing_stop(tmp_path):
 
 
 
-def test_virtual_tp1_keeps_full_quantity_for_unrealized_pnl():
+def test_limit_position_tp1_closes_one_third_and_updates_unrealized_pnl():
     account = DemoAccount(fee_rate=0)
     account.add_limit_fill("BTC/USDT", Side.LONG, 100.0, 95.0, leg_number=1)
     account.add_limit_fill("BTC/USDT", Side.LONG, 98.0, 95.0, leg_number=2)
     account.process_candle(high=103.5, low=100.0, symbol="BTC/USDT")
     position = account.positions["BTC/USDT"]
     assert position.tp1_done is True
-    assert position.quantity_remaining == pytest.approx(position.quantity_initial)
-    expected = (101.0 - position.entry) * position.quantity_initial
+    assert position.quantity_remaining == pytest.approx(position.quantity_initial * 0.67)
+    expected = (101.0 - position.entry) * position.quantity_remaining
     assert account.unrealized_pnl(101.0, "BTC/USDT") == pytest.approx(expected)
 
 
