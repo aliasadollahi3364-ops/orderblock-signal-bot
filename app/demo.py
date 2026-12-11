@@ -184,14 +184,14 @@ class DemoAccount:
                 raise ValueError("Insufficient free demo margin for the Pine risk-based position size.")
             fee = notional * self.fee_rate
             direction = 1.0 if side is Side.LONG else -1.0
-            # Pine reference uses one final take-profit at the configured RR.
-            # Keep 1R/2R levels as informational fields only; they do not scale out.
+            # All demo positions use the same staged management:
+            # 33% at 1R, another 33% at 2R, and the remainder at configured final RR.
             targets = (
                 entry + direction * risk,
                 entry + direction * risk * 2.0,
                 entry + direction * risk * risk_reward,
             )
-            single_target = True
+            single_target = False
 
         self.balance -= fee
         position = DemoPosition(
@@ -301,7 +301,12 @@ class DemoAccount:
         gross = (price - pos.entry) * qty * direction
         fee = price * qty * self.fee_rate
         net = gross - fee
-        pos.quantity_remaining = max(0.0, pos.quantity_remaining - qty)
+        previous_remaining = pos.quantity_remaining
+        pos.quantity_remaining = max(0.0, previous_remaining - qty)
+        if pos.legs and previous_remaining > 0:
+            remaining_ratio = pos.quantity_remaining / previous_remaining
+            for leg in pos.legs:
+                leg["quantity_remaining"] = max(0.0, leg["quantity_remaining"] * remaining_ratio)
         pos.realized_pnl += net
         assert self.balance is not None
         self.balance += gross - fee
@@ -343,16 +348,31 @@ class DemoAccount:
         def target_hit(target: float) -> bool:
             return high >= target if long_side else low <= target
 
-        # One stage per completed candle, matching the Pine scanner's state machine.
+        # One stage per completed candle. Each partial closes 33% of the
+        # original quantity; the final target closes whatever remains.
         if not pos.tp1_done and target_hit(pos.tp1):
+            self._close_fraction(pos, 0.33, pos.tp1)
             pos.tp1_done = True
             pos.stop = pos.entry
             events.append({"type": "TP1", "price": pos.tp1})
+            moved_stop_hit = low <= pos.stop if long_side else high >= pos.stop
+            if moved_stop_hit:
+                self._close_fraction(pos, 1.0, pos.stop)
+                pos.closed = True
+                events.append({"type": "BREAK_EVEN_STOP", "price": pos.stop})
+                return events
 
         elif pos.tp1_done and not pos.tp2_done and target_hit(pos.tp2):
+            self._close_fraction(pos, 0.33, pos.tp2)
             pos.tp2_done = True
             pos.stop = pos.tp1
             events.append({"type": "TP2", "price": pos.tp2})
+            moved_stop_hit = low <= pos.stop if long_side else high >= pos.stop
+            if moved_stop_hit:
+                self._close_fraction(pos, 1.0, pos.stop)
+                pos.closed = True
+                events.append({"type": "TP1_TRAILING_STOP", "price": pos.stop})
+                return events
 
         elif pos.tp2_done and not pos.tp3_done and target_hit(pos.tp3):
             self._close_fraction(pos, 1.0, pos.tp3)
@@ -410,16 +430,8 @@ class DemoAccount:
         def target_hit(target: float) -> bool:
             return high >= target if long_side else low <= target
 
-        if pos.single_target:
-            if target_hit(pos.tp3):
-                self._close_fraction(pos, 1.0, pos.tp3)
-                pos.tp3_done = True
-                pos.closed = True
-                events.append({"type": "TP3", "price": pos.tp3})
-            return events
-
-        # Legacy fixed-margin positions retain staged 1R/2R/2.5R management.
-        # Only one stage may advance per candle; SL is checked before targets.
+        # All entries, including Pine risk-sized entries, use three executable
+        # targets. Only one stage may advance per completed candle.
         if not pos.tp1_done and target_hit(pos.tp1):
             self._close_fraction(pos, 0.33, pos.tp1)
             pos.tp1_done = True
