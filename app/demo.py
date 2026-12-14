@@ -439,7 +439,7 @@ class DemoAccount:
         # All entries, including Pine risk-sized entries, use three executable
         # targets. Only one stage may advance per completed candle.
         if not pos.tp1_done and target_hit(pos.tp1):
-            self._close_fraction(pos, 0.33, pos.tp1)
+            self._close_fraction(pos, pos.tp1_fraction, pos.tp1)
             pos.tp1_done = True
             pos.stop = pos.entry
             events.append({"type": "TP1", "price": pos.tp1})
@@ -450,7 +450,7 @@ class DemoAccount:
                 events.append({"type": "BREAK_EVEN_STOP", "price": pos.stop})
                 return events
         elif pos.tp1_done and not pos.tp2_done and target_hit(pos.tp2):
-            self._close_fraction(pos, 0.33, pos.tp2)
+            self._close_fraction(pos, pos.tp2_fraction, pos.tp2)
             pos.tp2_done = True
             pos.stop = pos.tp1
             events.append({"type": "TP2", "price": pos.tp2})
