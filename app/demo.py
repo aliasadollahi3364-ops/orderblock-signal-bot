@@ -38,6 +38,9 @@ class DemoPosition:
     trade_id: str = field(default_factory=lambda: uuid4().hex)
     method: str = "ORDER_BLOCK"
     signal_sources: tuple[str, ...] = ()
+    # Per-position staged exits; legacy/HOKAS positions retain 33% / 33% / remainder.
+    tp1_fraction: float = 0.33
+    tp2_fraction: float = 0.33
 
     @property
     def risk_distance(self) -> float:
@@ -143,7 +146,8 @@ class DemoAccount:
     def open_position(self, symbol: str, side: Side, entry: float, stop: float,
                       opened_at: str | None = None, risk_percent: float | None = None,
                       risk_reward: float | None = None, method: str = "ORDER_BLOCK",
-                      signal_sources=()) -> DemoPosition:
+                      signal_sources=(), tp1_fraction: float = 0.33,
+                      tp2_fraction: float = 0.33) -> DemoPosition:
         """Open either a legacy fixed-margin position or a Pine-style risk-sized position."""
         if not self.can_open_signal(symbol, side, method, signal_sources):
             raise ValueError(f"An open same-source or opposite-direction trade already exists for {symbol}.")
@@ -154,6 +158,8 @@ class DemoAccount:
         if side is Side.SHORT and stop <= entry:
             raise ValueError("Short stop must be above entry.")
 
+        if not (0 < tp1_fraction < 1 and 0 < tp2_fraction < 1 and tp1_fraction + tp2_fraction < 1):
+            raise ValueError("Take-profit fractions must be positive and leave a positive TP3 remainder.")
         risk = abs(entry - stop)
         assert self.balance is not None
         if risk_percent is None and risk_reward is None:
@@ -184,8 +190,7 @@ class DemoAccount:
                 raise ValueError("Insufficient free demo margin for the Pine risk-based position size.")
             fee = notional * self.fee_rate
             direction = 1.0 if side is Side.LONG else -1.0
-            # All demo positions use the same staged management:
-            # 33% at 1R, another 33% at 2R, and the remainder at configured final RR.
+            # All demo positions use staged management; fractions are stored per position.
             targets = (
                 entry + direction * risk,
                 entry + direction * risk * 2.0,
@@ -201,6 +206,7 @@ class DemoAccount:
             opened_at=opened_at or datetime.now(timezone.utc).isoformat(),
             margin_allocated=margin, single_target=single_target,
             method=method, signal_sources=tuple(signal_sources),
+            tp1_fraction=tp1_fraction, tp2_fraction=tp2_fraction,
         )
         self.positions[position.trade_id] = position
         return position
@@ -351,7 +357,7 @@ class DemoAccount:
         # One stage per completed candle. Each partial closes 33% of the
         # original quantity; the final target closes whatever remains.
         if not pos.tp1_done and target_hit(pos.tp1):
-            self._close_fraction(pos, 0.33, pos.tp1)
+            self._close_fraction(pos, pos.tp1_fraction, pos.tp1)
             pos.tp1_done = True
             pos.stop = pos.entry
             events.append({"type": "TP1", "price": pos.tp1})
@@ -363,7 +369,7 @@ class DemoAccount:
                 return events
 
         elif pos.tp1_done and not pos.tp2_done and target_hit(pos.tp2):
-            self._close_fraction(pos, 0.33, pos.tp2)
+            self._close_fraction(pos, pos.tp2_fraction, pos.tp2)
             pos.tp2_done = True
             pos.stop = pos.tp1
             events.append({"type": "TP2", "price": pos.tp2})
