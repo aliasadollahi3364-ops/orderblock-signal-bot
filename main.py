@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import logging
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -117,6 +118,24 @@ async def run_crypto_scanner(settings: Settings) -> None:
             except Exception:
                 logger.exception("Crypto Telegram notification failed.")
         future.add_done_callback(report_error)
+
+    if os.getenv("BOTKEEP_RSI_ENGINE", "false").lower() == "true":
+        from app.rsi_scanner import RsiEntryScanner
+
+        scanner = RsiEntryScanner(
+            market_data=market_data,
+            timeframe=settings.timeframe_entry,
+            notify=notify,
+        )
+        logger.info(
+            "RSI Entry Engine scanner started on %s; manual symbols only; demo-only.",
+            settings.timeframe_entry,
+        )
+        try:
+            await asyncio.to_thread(scanner.run_forever, settings.scan_interval_seconds)
+        finally:
+            market_data.close()
+        return
 
     async def send_signal_photo(signal, position=None) -> None:
         if not telegram_enabled:
