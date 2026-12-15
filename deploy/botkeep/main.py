@@ -14,6 +14,9 @@ sys.path.insert(0, str(ROOT))
 os.environ["TIMEFRAME_ENTRY"] = "15m"
 os.environ["BOTKEEP_RSI_ENGINE"] = "true"
 os.environ["ENABLE_GOLD_PRICE_REPORT"] = "false"
+# Keep HOKAS-only crypto news and DXY monitoring disabled here.
+os.environ["ENABLE_CRYPTO_NEWS"] = "false"
+os.environ["ENABLE_DXY"] = "false"
 
 from main import main  # noqa: E402
 

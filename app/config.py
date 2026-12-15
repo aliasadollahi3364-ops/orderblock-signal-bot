@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     demo_leverage: float = Field(default=5.0, gt=0)
     database_path: str = "./data/demo.sqlite3"
     enable_gold_price_report: bool = True
+    enable_crypto_news: bool = False
+    enable_dxy: bool = False
+    news_poll_seconds: int = Field(default=300, ge=60)
+    dxy_poll_seconds: int = Field(default=900, ge=300)
     live_trading_enabled: bool = False
     host: str = "0.0.0.0"
     port: int = Field(default=8000, ge=1, le=65535)

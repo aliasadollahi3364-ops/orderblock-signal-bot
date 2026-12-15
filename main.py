@@ -17,6 +17,7 @@ from app.demo import DemoAccount
 from app.fx_rate import format_price, rate_source_line
 from app.gold_market import NerkhAraClient, POLL_SECONDS, estimate_bubble_toman, format_toman
 from app.market_data import WeexMarketData
+from app.market_context import MarketContextState, fetch_crypto_news, fetch_dxy_snapshot
 from app.scanner import AutomaticScanner, open_demo_from_signal
 from app.runtime import runtime
 from app.storage import SQLiteStore
@@ -368,6 +369,82 @@ async def run_crypto_scanner(settings: Settings) -> None:
         market_data.close()
 
 
+async def run_market_context(settings: Settings) -> None:
+    """Poll public crypto RSS headlines and DXY independently of the strategy scanner."""
+    state = MarketContextState()
+    runtime.market_context = {"dxy": state.dxy, "last_news_check": None}
+    telegram_enabled = bool(settings.telegram_bot_token and settings.telegram_chat_id)
+    next_news = 0.0
+    next_dxy = 0.0
+    previous_dxy_trend = None
+    logger.info(
+        "Crypto market context started; news=%s (%ss), DXY=%s (%ss); informational only.",
+        settings.enable_crypto_news, settings.news_poll_seconds,
+        settings.enable_dxy, settings.dxy_poll_seconds,
+    )
+    while True:
+        now = asyncio.get_running_loop().time()
+        if settings.enable_dxy and now >= next_dxy:
+            try:
+                snapshot = await asyncio.to_thread(fetch_dxy_snapshot)
+                old_trend = previous_dxy_trend
+                state.update_dxy(snapshot)
+                runtime.market_context = {
+                    "dxy": state.dxy,
+                    "last_news_check": state.last_news_check,
+                }
+                current_trend = snapshot.get("trend_4h") if snapshot.get("status") == "ok" else None
+                if old_trend and current_trend and current_trend != old_trend and telegram_enabled:
+                    await _send_crypto_telegram_with_retry(
+                        settings.telegram_bot_token, settings.telegram_chat_id,
+                        "send_message",
+                        text=(
+                            "⚠️ تغییر روند شاخص DXY\n"
+                            f"روند ۴ ساعته: {old_trend} ← {current_trend}\n"
+                            f"مقدار: {snapshot.get('price', 'نامشخص')}\n"
+                            "این هشدار فقط زمینه تحلیل بازار کریپتو است و سیگنال خرید/فروش نیست."
+                        ),
+                    )
+                if current_trend:
+                    previous_dxy_trend = current_trend
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("DXY update cycle failed.")
+            next_dxy = now + settings.dxy_poll_seconds
+        if settings.enable_crypto_news and now >= next_news:
+            try:
+                items = await asyncio.to_thread(fetch_crypto_news)
+                fresh = state.update_news(items)
+                state.last_news_check = now
+                runtime.crypto_news = state.news
+                runtime.market_context = {
+                    "dxy": state.dxy,
+                    "last_news_check": datetime.now(timezone.utc).isoformat(),
+                }
+                if telegram_enabled:
+                    for item in fresh[:5]:
+                        await _send_crypto_telegram_with_retry(
+                            settings.telegram_bot_token, settings.telegram_chat_id,
+                            "send_message",
+                            text=(
+                                f"📰 خبر جدید کریپتو | {item.get('source', '')}\n"
+                                f"{item.get('title', '')}\n"
+                                f"جهت ماشینی: {item.get('sentiment', 'خنثی')} | "
+                                f"اهمیت: {item.get('impact', 'معمولی')}\n"
+                                f"{item.get('url', '')}\n"
+                                "توجه: برچسب جهت صرفاً بر اساس واژگان تیتر است و تحلیل قطعی یا سیگنال معامله نیست."
+                            ),
+                            disable_web_page_preview=True,
+                        )
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Crypto news update cycle failed.")
+            next_news = now + settings.news_poll_seconds
+        await asyncio.sleep(20)
+
+
 async def run_gold_price_report(settings: Settings) -> None:
     """Send display-only 18K gold price and ex-bubble estimate; never generate trades."""
     if not settings.telegram_bot_token or not settings.telegram_chat_id:
@@ -447,6 +524,7 @@ async def main() -> None:
         server.serve(),
         run_telegram(settings.telegram_bot_token, settings.telegram_chat_id, settings.enable_gold_price_report),
         run_crypto_scanner(settings),
+        run_market_context(settings),
     ]
     if settings.enable_gold_price_report:
         background_tasks.append(run_gold_price_report(settings))
