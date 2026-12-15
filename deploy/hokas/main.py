@@ -13,6 +13,9 @@ configured = os.environ.get("TIMEFRAME_ENTRY")
 if configured not in (None, "15m"):
     raise RuntimeError("HOKAS launcher is fixed to TIMEFRAME_ENTRY=15m.")
 os.environ["TIMEFRAME_ENTRY"] = "15m"
+# Enable the optional crypto news and DXY context module on HOKAS only.
+os.environ.setdefault("ENABLE_CRYPTO_NEWS", "true")
+os.environ.setdefault("ENABLE_DXY", "true")
 
 from main import main  # noqa: E402
 
