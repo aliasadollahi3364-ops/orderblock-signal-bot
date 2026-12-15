@@ -14,7 +14,6 @@ logger = logging.getLogger(__name__)
 
 DXY_URLS = (
     "https://query1.finance.yahoo.com/v8/finance/chart/%5EDXY?range=5d&interval=15m",
-    "https://query1.finance.yahoo.com/v8/finance/chart/DX-Y.NYB?range=5d&interval=15m",
 )
 NEWS_FEEDS = (
     ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
@@ -24,6 +23,7 @@ CRYPTO_TERMS = (
     "bitcoin", "btc", "ethereum", "ether", "eth", "crypto", "cryptocurrency",
     "altcoin", "solana", "sol", "xrp", "ripple", "binance", "coinbase",
     "stablecoin", "defi", "etf", "sec", "fed", "federal reserve",
+    "interest rate", "inflation", "consumer price index", "cpi", "pce",
 )
 POSITIVE_TERMS = ("approval", "approved", "inflow", "adoption", "bullish", "record high", "launch")
 NEGATIVE_TERMS = ("hack", "exploit", "lawsuit", "ban", "outflow", "liquidation", "bankruptcy", "bearish", "breach")
@@ -47,45 +47,37 @@ def _trend(values: list[float], lookback: int) -> str:
 
 
 def fetch_dxy_snapshot(timeout: int = 7) -> dict[str, Any]:
-    """Fetch DXY index candles from Yahoo chart API, with one symbol fallback."""
+    """Fetch the DXY index itself from Yahoo chart API; never substitute a futures proxy."""
     headers = {"User-Agent": "Mozilla/5.0 (compatible; MarketContextBot/1.0)"}
-    errors = []
-    for url in DXY_URLS:
-        try:
-            response = requests.get(url, headers=headers, timeout=timeout)
-            response.raise_for_status()
-            payload = response.json()
-            result = payload["chart"]["result"][0]
-            quote = result["indicators"]["quote"][0]
-            closes = [float(value) for value in quote.get("close", []) if value is not None]
-            closes = closes[-400:]
-            if len(closes) < 2:
-                raise ValueError("DXY feed returned too few candles")
-            meta = result.get("meta", {})
-            price = float(meta.get("regularMarketPrice") or closes[-1])
-            previous = meta.get("chartPreviousClose") or meta.get("previousClose")
-            if not previous and len(closes) >= 97:
-                previous = closes[-97]
-            daily_change = _pct_change(price, float(previous)) if previous else None
-            return {
-                "symbol": "DXY",
-                "price": price,
-                "daily_change_pct": daily_change,
-                "trend_15m": _trend(closes, 1),
-                "trend_1h": _trend(closes, 4),
-                "trend_4h": _trend(closes, 16),
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-                "source": "Yahoo Finance chart",
-                "status": "ok",
-            }
-        except Exception as exc:
-            errors.append(str(exc))
-            logger.warning("DXY source failed: %s", exc)
-    return {
-        "symbol": "DXY", "status": "unavailable",
-        "error": "; ".join(errors)[-500:],
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
+    url = DXY_URLS[0]
+    try:
+        response = requests.get(url, headers=headers, timeout=timeout)
+        response.raise_for_status()
+        payload = response.json()
+        result = payload["chart"]["result"][0]
+        quote = result["indicators"]["quote"][0]
+        closes = [float(value) for value in quote.get("close", []) if value is not None][-400:]
+        if len(closes) < 2:
+            raise ValueError("DXY feed returned too few candles")
+        meta = result.get("meta", {})
+        price = float(meta.get("regularMarketPrice") or closes[-1])
+        previous = meta.get("chartPreviousClose") or meta.get("previousClose")
+        if not previous and len(closes) >= 97:
+            previous = closes[-97]
+        daily_change = _pct_change(price, float(previous)) if previous else None
+        return {
+            "symbol": "DXY", "price": price, "daily_change_pct": daily_change,
+            "trend_15m": _trend(closes, 1), "trend_1h": _trend(closes, 4),
+            "trend_4h": _trend(closes, 16),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "source": "Yahoo Finance chart (^DXY)", "status": "ok",
+        }
+    except Exception as exc:
+        logger.warning("DXY source failed: %s", exc)
+        return {
+            "symbol": "DXY", "status": "unavailable", "error": str(exc)[:500],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
 
 
 def _classify_news(title: str, description: str) -> tuple[str, str]:
