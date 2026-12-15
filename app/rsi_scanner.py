@@ -14,7 +14,7 @@ from app.strategy_pine_v6 import Candle
 log = logging.getLogger(__name__)
 
 RSI_LENGTH = 14
-EXTREME_LOW = 23.0
+EXTREME_LOW = 20.0
 EXTREME_HIGH = 80.0
 ATR_LENGTH = 14
 ATR_MULTIPLIER = 1.0
@@ -39,7 +39,6 @@ def _candles_from_ohlcv(rows: list[list[float]]) -> list[Candle]:
             candles.append(Candle(timestamp, open_price, high, low, close, volume))
         except (TypeError, ValueError, OverflowError):
             continue
-    # Keep one candle per timestamp and preserve chronological order.
     by_timestamp = {candle.timestamp: candle for candle in candles}
     return [by_timestamp[key] for key in sorted(by_timestamp)]
 
@@ -199,7 +198,6 @@ class RsiEntryScanner:
         ).isoformat()
         positions = list(runtime.account.positions_for_symbol(symbol, open_only=True))
         for position in positions:
-            # Never test a position against the same candle that opened it.
             if position.opened_at == event_time:
                 continue
             events = runtime.account.process_candle(
@@ -300,7 +298,6 @@ class RsiEntryScanner:
 
                 previous_cursor = self._last_bar.get(symbol)
                 if previous_cursor is None:
-                    # Do not generate stale historical entries after a restart.
                     self._last_bar[symbol] = closed[-1].timestamp
                     self._manage_positions(symbol, closed[-1])
                     continue
