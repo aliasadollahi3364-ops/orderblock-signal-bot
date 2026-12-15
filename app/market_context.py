@@ -82,6 +82,8 @@ def fetch_dxy_snapshot(timeout: int = 7) -> dict[str, Any]:
 
 
 def _contains_term(text: str, term: str) -> bool:
+    text = text.lower()
+    term = term.lower()
     if len(term) <= 4 and " " not in term:
         return re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", text) is not None
     return term in text
