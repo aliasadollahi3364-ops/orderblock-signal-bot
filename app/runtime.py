@@ -26,6 +26,8 @@ class BotRuntime:
     pending_limits: PendingLimitBook = field(default_factory=PendingLimitBook)
     # Separate informational 4H OB proximity list; never used by entry execution.
     radar_watchlist: dict[str, dict[str, Any]] = field(default_factory=dict)
+    market_context: dict[str, Any] = field(default_factory=dict)
+    crypto_news: list[dict[str, Any]] = field(default_factory=list)
 
     def _pending_fills_reconciled(self) -> bool:
         # A candle can fill both limits at once. The book marks both FILLED
