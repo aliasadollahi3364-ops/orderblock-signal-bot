@@ -1,4 +1,4 @@
-from app.market_context import MarketContextState, _classify_news, _pct_change, _trend
+from app.market_context import MarketContextState, _classify_news, _contains_term, _pct_change, _trend
 
 
 def test_pct_change():
@@ -9,6 +9,11 @@ def test_trend_direction():
     assert _trend([100.0, 100.1], 1) == "صعودی"
     assert _trend([100.0, 99.9], 1) == "نزولی"
     assert _trend([100.0, 100.01], 1) == "خنثی"
+
+
+def test_short_ticker_terms_use_word_boundaries():
+    assert _contains_term("ETH rises", "eth")
+    assert not _contains_term("method rises", "eth")
 
 
 def test_news_classification_is_heuristic():
