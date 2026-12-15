@@ -44,11 +44,11 @@ The bot is intentionally limited to these strategy and market features:
 ## Crypto news and DXY context (HOKAS)
 
 - Public CoinDesk and Cointelegraph RSS headlines are polled every 5 minutes by default, filtered for crypto relevance, deduplicated during the process lifetime, and labeled with a simple keyword-based sentiment/impact hint.
-- DXY is polled every 15 minutes by default from Yahoo Finance chart data, with a fallback ticker. The snapshot includes daily change and 15m/1h/4h directional context.
+- DXY is polled every 15 minutes by default from the Yahoo Finance `^DXY` index feed; if that exact index feed is unavailable, the bot reports unavailable rather than substituting a futures proxy. The snapshot includes daily change and 15m/1h/4h directional context.
 - Telegram commands: `/news` shows recent crypto headlines; `/market` shows DXY context. New headlines and 4H DXY trend changes can generate Telegram notifications.
 - Read-only API: `/api/news` and `/api/market-context`.
 - News sentiment labels are heuristic headline hints, not verified market-impact analysis. News and DXY are informational only: they do not alter entry rules, block signals, or change TP/SL logic.
-- Settings: `ENABLE_CRYPTO_NEWS`, `ENABLE_DXY`, `NEWS_POLL_SECONDS`, `DXY_POLL_SECONDS`.
+- Enabled by the HOKAS launcher only. Botkeep explicitly keeps both additions disabled. Settings: `ENABLE_CRYPTO_NEWS`, `ENABLE_DXY`, `NEWS_POLL_SECONDS`, `DXY_POLL_SECONDS`.
 
 ## Safety and defaults
 
