@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import email.utils
 import logging
+import re
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
@@ -80,17 +81,23 @@ def fetch_dxy_snapshot(timeout: int = 7) -> dict[str, Any]:
         }
 
 
+def _contains_term(text: str, term: str) -> bool:
+    if len(term) <= 4 and " " not in term:
+        return re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", text) is not None
+    return term in text
+
+
 def _classify_news(title: str, description: str) -> tuple[str, str]:
     text = f"{title} {description}".lower()
-    positive = sum(term in text for term in POSITIVE_TERMS)
-    negative = sum(term in text for term in NEGATIVE_TERMS)
+    positive = sum(_contains_term(text, term) for term in POSITIVE_TERMS)
+    negative = sum(_contains_term(text, term) for term in NEGATIVE_TERMS)
     if positive > negative:
         sentiment = "مثبت"
     elif negative > positive:
         sentiment = "منفی"
     else:
         sentiment = "خنثی"
-    high_impact = any(term in text for term in (
+    high_impact = any(_contains_term(text, term) for term in (
         "federal reserve", "sec", "etf", "hack", "exploit", "lawsuit",
         "bankruptcy", "binance", "coinbase", "interest rate",
     ))
@@ -114,7 +121,7 @@ def fetch_crypto_news(per_feed: int = 12, timeout: int = 6) -> list[dict[str, An
                 if not title or not link:
                     continue
                 combined = f"{title} {description}".lower()
-                if not any(term in combined for term in CRYPTO_TERMS):
+                if not any(_contains_term(combined, term) for term in CRYPTO_TERMS):
                     continue
                 guid = (item.findtext("guid") or link).strip()
                 published = item.findtext("pubDate") or ""
