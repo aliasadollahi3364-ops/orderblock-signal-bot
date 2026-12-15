@@ -22,6 +22,7 @@ def _main_menu(enable_gold_price_report: bool = True) -> ReplyKeyboardMarkup:
         ["/history", "/panel"],
         ["/symbols", "/add", "/remove"],
         ["/radar"],
+        ["/market", "/news"],
     ]
     if enable_gold_price_report:
         rows.append(["🥇 نرخ لحظه‌ای طلا"])
@@ -445,6 +446,46 @@ async def strategy_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         await _reply_temporary(update, context, f"تنظیم انجام نشد: {exc}")
 
 
+async def market_context_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _authorized(update, context):
+        return
+    data = runtime.market_context or {}
+    dxy = data.get("dxy", {})
+    if dxy.get("status") != "ok":
+        dxy_line = "DXY: داده فعلاً در دسترس نیست."
+    else:
+        daily = dxy.get("daily_change_pct")
+        daily_text = f"{daily:+.2f}%" if isinstance(daily, (int, float)) else "نامشخص"
+        dxy_line = (
+            f"شاخص DXY: {float(dxy['price']):.3f} | تغییر روزانه: {daily_text}\n"
+            f"روند ۱۵ دقیقه: {dxy.get('trend_15m', 'نامشخص')} | "
+            f"۱ ساعت: {dxy.get('trend_1h', 'نامشخص')} | "
+            f"۴ ساعت: {dxy.get('trend_4h', 'نامشخص')}\n"
+            f"منبع: {dxy.get('source', 'نامشخص')} | به‌روزرسانی: {dxy.get('updated_at', 'نامشخص')}"
+        )
+    await _reply_temporary(
+        update, context,
+        "🌐 وضعیت بازار کریپتو (اطلاعاتی؛ نه سیگنال ورود)\n" + dxy_line
+    )
+
+
+async def crypto_news_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _authorized(update, context):
+        return
+    items = runtime.crypto_news[:8]
+    if not items:
+        await _reply_temporary(update, context, "هنوز خبر کریپتویی دریافت نشده است.")
+        return
+    lines = ["📰 آخرین اخبار کریپتو"]
+    for item in items:
+        lines.append(
+            f"\n• {item.get('title', '')}\n"
+            f"منبع: {item.get('source', '')} | جهت: {item.get('sentiment', 'خنثی')} | "
+            f"اهمیت: {item.get('impact', 'معمولی')}\n{item.get('url', '')}"
+        )
+    await _reply_temporary(update, context, "\n".join(lines), disable_web_page_preview=True)
+
+
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _authorized(update, context):
         await _reply_temporary(
@@ -454,6 +495,8 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             "/panel - پنل حساب دمو\n/history - تاریخچه دمو\n"
             "فقط نام ارز را بفرست - افزودن نماد دستی (مثلاً BTC یا RENDER)\n/add نماد - افزودن با دستور\n/remove نماد - حذف نماد\n/symbols - فهرست نمادها\n"
             "/radar - فهرست ارزهای نزدیک به اردربلاک\n"
+            "/market - وضعیت DXY و روندهای ۱۵ دقیقه، ۱ ساعت و ۴ ساعت\n"
+            "/news - آخرین اخبار کریپتو\n"
             "/strategy - تنظیمات کلی استراتژی\n"
             "/strategy نام_گزینه on|off|عدد - تغییر تنظیم\n"
             "/menu - منوی اصلی\n/help - راهنما",
@@ -473,7 +516,8 @@ def build_telegram_application(
         ("start", start), ("menu", menu), ("status", status),
         ("demo", demo), ("open", open_positions), ("panel", demo_panel),
         ("history", trade_history), ("stats", stats), ("help", help_command),
-        ("radar", radar_watchlist),
+        ("radar", radar_watchlist), ("market", market_context_command),
+        ("news", crypto_news_command),
         ("add", add_symbol), ("remove", remove_symbol), ("symbols", list_symbols),
         ("strategy", strategy_settings),
     ]
