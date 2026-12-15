@@ -78,11 +78,21 @@ def events():
     return runtime.closed_trade_events[-100:]
 
 
+@app.get("/api/market-context")
+def market_context():
+    return runtime.market_context or {"status": "pending"}
+
+
+@app.get("/api/news")
+def crypto_news():
+    return runtime.crypto_news[-30:]
+
+
 @app.get("/")
 def dashboard():
     return {
         "dashboard": "Order Block Signal Bot",
         "mode": "DEMO_ONLY",
-        "api": ["/health", "/api/status", "/api/account", "/api/positions", "/api/events"],
+        "api": ["/health", "/api/status", "/api/account", "/api/positions", "/api/events", "/api/market-context", "/api/news"],
         "note": "Read-only demo trading API.",
     }
