@@ -120,6 +120,24 @@ async def run_crypto_scanner(settings: Settings) -> None:
                 logger.exception("Crypto Telegram notification failed.")
         future.add_done_callback(report_error)
 
+    def market_context_summary() -> str:
+        """A single Persian informational line, included only in signal notifications."""
+        parts = []
+        if runtime.crypto_news:
+            item = runtime.crypto_news[0]
+            sentiment = item.get("sentiment", "خنثی")
+            impact = item.get("impact", "معمولی")
+            parts.append(f"خبرهای اخیر: جهت {sentiment} | اهمیت {impact}")
+        dxy = (runtime.market_context or {}).get("dxy", {})
+        if dxy.get("status") == "ok":
+            trend = dxy.get("trend_4h", "نامشخص")
+            daily = dxy.get("daily_change_pct")
+            daily_text = f" (تغییر روزانه {daily:+.2f}٪)" if isinstance(daily, (int, float)) else ""
+            parts.append(f"شاخص دلار: {trend}{daily_text}")
+        else:
+            parts.append("شاخص دلار: داده در دسترس نیست")
+        return "🗞 وضعیت خبر و بازار: " + " | ".join(parts or ["هنوز داده خبری دریافت نشده"]) + "؛ صرفاً اطلاع‌رسانی و بدون اثر بر سیگنال یا حد سود و ضرر."
+
     if os.getenv("BOTKEEP_RSI_ENGINE", "false").lower() == "true":
         from app.rsi_scanner import RsiEntryScanner
 
@@ -178,6 +196,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
                 + "\n"
                 f"ورود: {format_price(entry)}\nحد ضرر: {format_price(stop)}\n"
                 f"TP1: {format_price(tp1)}\nTP2: {format_price(tp2)}\nTP3: {format_price(tp3)}\n"
+                + market_context_summary() + "\n"
                 + (rate_source_line() + "\n" if rate_source_line() else "")
                 + (f"امتیاز اعتبار OB: {signal.ob_score:g}/100\n" if signal.ob_score is not None else "")
                 + f"زمان سیگنال: {entry_time}\n"
@@ -253,6 +272,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
             f"ورود: {format_price(entry)}\n"
             f"حد ضرر: {format_price(stop)}\n"
             f"TP1: {format_price(tp1)}\nTP2: {format_price(tp2)}\nTP3: {format_price(tp3)}\n"
+            + market_context_summary() + "\n"
             + (rate_source_line() + "\n" if rate_source_line() else "")
             + (f"امتیاز اعتبار OB: {signal.ob_score:g}/100\n" if signal.ob_score is not None else "")
             + f"زمان: {datetime.fromtimestamp((signal.timestamp + settings.timeframe_entry_ms) / 1000, timezone.utc).isoformat()}\n"
@@ -376,7 +396,6 @@ async def run_market_context(settings: Settings) -> None:
     telegram_enabled = bool(settings.telegram_bot_token and settings.telegram_chat_id)
     next_news = 0.0
     next_dxy = 0.0
-    previous_dxy_trend = None
     logger.info(
         "Crypto market context started; news=%s (%ss), DXY=%s (%ss); informational only.",
         settings.enable_crypto_news, settings.news_poll_seconds,
@@ -387,26 +406,12 @@ async def run_market_context(settings: Settings) -> None:
         if settings.enable_dxy and now >= next_dxy:
             try:
                 snapshot = await asyncio.to_thread(fetch_dxy_snapshot)
-                old_trend = previous_dxy_trend
                 state.update_dxy(snapshot)
                 runtime.market_context = {
                     "dxy": state.dxy,
                     "last_news_check": state.last_news_check,
                 }
                 current_trend = snapshot.get("trend_4h") if snapshot.get("status") == "ok" else None
-                if old_trend and current_trend and current_trend != old_trend and telegram_enabled:
-                    await _send_crypto_telegram_with_retry(
-                        settings.telegram_bot_token, settings.telegram_chat_id,
-                        "send_message",
-                        text=(
-                            "⚠️ تغییر روند شاخص DXY\n"
-                            f"روند ۴ ساعته: {old_trend} ← {current_trend}\n"
-                            f"مقدار: {snapshot.get('price', 'نامشخص')}\n"
-                            "این هشدار فقط زمینه تحلیل بازار کریپتو است و سیگنال خرید/فروش نیست."
-                        ),
-                    )
-                if current_trend:
-                    previous_dxy_trend = current_trend
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -422,21 +427,6 @@ async def run_market_context(settings: Settings) -> None:
                     "dxy": state.dxy,
                     "last_news_check": datetime.now(timezone.utc).isoformat(),
                 }
-                if telegram_enabled:
-                    for item in fresh[:5]:
-                        await _send_crypto_telegram_with_retry(
-                            settings.telegram_bot_token, settings.telegram_chat_id,
-                            "send_message",
-                            text=(
-                                f"📰 خبر جدید کریپتو | {item.get('source', '')}\n"
-                                f"{item.get('title', '')}\n"
-                                f"جهت ماشینی: {item.get('sentiment', 'خنثی')} | "
-                                f"اهمیت: {item.get('impact', 'معمولی')}\n"
-                                f"{item.get('url', '')}\n"
-                                "توجه: برچسب جهت صرفاً بر اساس واژگان تیتر است و تحلیل قطعی یا سیگنال معامله نیست."
-                            ),
-                            disable_web_page_preview=True,
-                        )
             except asyncio.CancelledError:
                 raise
             except Exception:
