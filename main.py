@@ -125,11 +125,9 @@ async def run_crypto_scanner(settings: Settings) -> None:
         parts = []
         if runtime.crypto_news:
             item = runtime.crypto_news[0]
-            title = str(item.get("title", "")).strip()
             sentiment = item.get("sentiment", "خنثی")
-            source = item.get("source", "")
-            if title:
-                parts.append(f"خبر: {sentiment} از {source}؛ {title[:115]}")
+            impact = item.get("impact", "معمولی")
+            parts.append(f"خبرهای اخیر: جهت {sentiment} | اهمیت {impact}")
         dxy = (runtime.market_context or {}).get("dxy", {})
         if dxy.get("status") == "ok":
             trend = dxy.get("trend_4h", "نامشخص")
