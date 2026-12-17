@@ -16,8 +16,10 @@ log = logging.getLogger(__name__)
 RSI_LENGTH = 14
 EXTREME_LOW = 20.0
 EXTREME_HIGH = 80.0
-ATR_LENGTH = 14
-ATR_MULTIPLIER = 1.0
+ATR_LENGTH = 14  # retained for compatibility; stop loss is percentage-based
+STOP_LOSS_PERCENT = 1.0
+BOLLINGER_LENGTH = 20
+PULLBACK_MAX_BARS = 20
 FINAL_RR = 5.0
 TP1_R = 1.0
 TP2_R = 2.0
@@ -128,6 +130,9 @@ class RsiEntryScanner:
         self.timeframe_ms = 15 * 60 * 1000
         self.notify = notify or (lambda message: None)
         self._last_bar: dict[str, int] = {}
+        # Per-symbol Pine-style setup state: 0 idle, 1 wait for midline break,
+        # 2 wait for pullback, 3 wait for reclaim/re-cross, 4 emit next-bar signal.
+        self._setup: dict[str, dict[str, int]] = {}
 
     def _notify_position_events(self, position: Any, events: list[dict], event_time: str) -> None:
         for event in events:
@@ -214,12 +219,11 @@ class RsiEntryScanner:
         symbol: str,
         side: str,
         candle: Candle,
-        atr_value: float,
         rsi_value: float,
         signal_value: float | None,
     ) -> None:
         entry = candle.close
-        risk_distance = atr_value * ATR_MULTIPLIER
+        risk_distance = entry * STOP_LOSS_PERCENT / 100.0
         if not math.isfinite(risk_distance) or risk_distance <= 0:
             return
 
@@ -240,8 +244,8 @@ class RsiEntryScanner:
                 opened_at=event_time,
                 risk_percent=1.0,
                 risk_reward=FINAL_RR,
-                method="RSI",
-                signal_sources=("RSI",),
+                method="RSI_BOLLINGER_PULLBACK",
+                signal_sources=("RSI", "BOLLINGER_MIDLINE", "PULLBACK"),
                 tp1_fraction=TP1_FRACTION,
                 tp2_fraction=TP2_FRACTION,
             )
@@ -257,17 +261,18 @@ class RsiEntryScanner:
             result = f"معامله دمو ثبت نشد: {exc}"
 
         signal_line = (
-            f"\nخط سیگنال EMA9: {signal_value:.2f}"
+            f"\\nخط میانی بولینگر RSI: {signal_value:.2f}"
             if signal_value is not None else ""
         )
         self.notify(
-            f"📣 سیگنال RSI {side} | {symbol} | ۱۵ دقیقه\n"
-            f"RSI: {rsi_value:.2f}{signal_line}\n"
-            f"ورود: {entry:g}\nحد ضرر ATR(14) × 1: {stop:g}\n"
-            f"TP1 (1R): {targets[0]:g} — ۴۰٪ حجم\n"
-            f"TP2 (2R): {targets[1]:g} — ۳۰٪ حجم\n"
-            f"TP3 (5R): {targets[2]:g} — ۳۰٪ حجم\n"
-            f"{result}\nحساب دمو؛ معاملات واقعی خاموش"
+            f"📣 سیگنال RSI-Bollinger {side} | {symbol} | ۱۵ دقیقه\\n"
+            f"RSI: {rsi_value:.2f}{signal_line}\\n"
+            f"ورود: {entry:g}\\n"
+            f"حد ضرر درصدی ({STOP_LOSS_PERCENT:g}%): {stop:g}\\n"
+            f"TP1 (1R): {targets[0]:g} — ۴۰٪ حجم\\n"
+            f"TP2 (2R): {targets[1]:g} — ۳۰٪ حجم\\n"
+            f"TP3 (5R): {targets[2]:g} — ۳۰٪ حجم\\n"
+            f"{result}\\nحساب دمو؛ معاملات واقعی خاموش"
         )
         runtime.signal_count += 1
 
@@ -287,7 +292,7 @@ class RsiEntryScanner:
 
         for symbol in symbols:
             try:
-                rows = self.market_data.fetch_ohlcv(symbol, self.timeframe, 180)
+                rows = self.market_data.fetch_ohlcv(symbol, self.timeframe, 220)
                 candles = _candles_from_ohlcv(rows)
                 closed = [
                     candle for candle in candles
@@ -311,8 +316,16 @@ class RsiEntryScanner:
 
                 closes = [candle.close for candle in closed]
                 rsi_values = rsi_series(closes, RSI_LENGTH)
-                atr_values = atr_series(closed, ATR_LENGTH)
-                signal_values = ema_series(rsi_values, 9)
+                # Pine defaults: no RSI smoothing, SMA(20) of RSI as Bollinger midline.
+                midline_values: list[float | None] = [None] * len(rsi_values)
+                for index in range(BOLLINGER_LENGTH - 1, len(rsi_values)):
+                    window = rsi_values[index - BOLLINGER_LENGTH + 1:index + 1]
+                    if all(value is not None for value in window):
+                        midline_values[index] = sum(float(value) for value in window) / BOLLINGER_LENGTH
+
+                state = self._setup.setdefault(symbol, {
+                    "direction": 0, "stage": 0, "stage_bar": -1
+                })
 
                 for index in new_indices:
                     candle = closed[index]
@@ -322,37 +335,68 @@ class RsiEntryScanner:
                         continue
                     previous_rsi = rsi_values[index - 1]
                     current_rsi = rsi_values[index]
-                    atr_value = atr_values[index]
+                    previous_midline = midline_values[index - 1]
+                    current_midline = midline_values[index]
                     if (
                         previous_rsi is None
                         or current_rsi is None
-                        or atr_value is None
-                        or atr_value <= 0
+                        or previous_midline is None
+                        or current_midline is None
                     ):
                         continue
 
-                    side = None
-                    if previous_rsi <= EXTREME_LOW and current_rsi > EXTREME_LOW:
-                        side = "BUY"
-                    elif previous_rsi >= EXTREME_HIGH and current_rsi < EXTREME_HIGH:
-                        side = "SELL"
+                    bull_extreme_exit = previous_rsi <= EXTREME_LOW and current_rsi > EXTREME_LOW
+                    bear_extreme_exit = previous_rsi >= EXTREME_HIGH and current_rsi < EXTREME_HIGH
+                    bull_midline_cross = previous_rsi <= previous_midline and current_rsi > current_midline
+                    bear_midline_cross = previous_rsi >= previous_midline and current_rsi < current_midline
 
-                    if side:
+                    # Pine state machine, evaluated only on fully closed 15m candles.
+                    if bull_extreme_exit:
+                        state.update(direction=1, stage=1, stage_bar=index)
+                    elif bear_extreme_exit:
+                        state.update(direction=-1, stage=1, stage_bar=index)
+
+                    if state["stage"] == 1 and state["direction"] == 1 and bull_midline_cross:
+                        state.update(stage=2, stage_bar=index)
+                    elif state["stage"] == 1 and state["direction"] == -1 and bear_midline_cross:
+                        state.update(stage=2, stage_bar=index)
+
+                    # Pullback means RSI crosses back to the opposite side of its SMA(20) midline.
+                    if state["stage"] == 2 and state["stage_bar"] >= 0:
+                        if index - state["stage_bar"] > PULLBACK_MAX_BARS:
+                            state.update(direction=0, stage=0, stage_bar=-1)
+                        elif state["direction"] == 1 and current_rsi <= current_midline:
+                            state.update(stage=3, stage_bar=index)
+                        elif state["direction"] == -1 and current_rsi >= current_midline:
+                            state.update(stage=3, stage_bar=index)
+
+                    # Wait for the second cross in the original breakout direction.
+                    if state["stage"] == 3 and state["stage_bar"] >= 0:
+                        if index - state["stage_bar"] > PULLBACK_MAX_BARS:
+                            state.update(direction=0, stage=0, stage_bar=-1)
+                        elif state["direction"] == 1 and bull_midline_cross:
+                            state.update(stage=4, stage_bar=index)
+                        elif state["direction"] == -1 and bear_midline_cross:
+                            state.update(stage=4, stage_bar=index)
+
+                    # Candle-pattern filter is deliberately OFF. Signal on the candle after re-cross.
+                    if state["stage"] == 4 and index > state["stage_bar"]:
+                        side = "BUY" if state["direction"] == 1 else "SELL"
                         self._open_signal(
                             symbol,
                             side,
                             candle,
-                            atr_value,
                             current_rsi,
-                            signal_values[index],
+                            current_midline,
                         )
                         signals += 1
+                        state.update(direction=0, stage=0, stage_bar=-1)
 
                 self._last_bar[symbol] = closed[-1].timestamp
 
             except Exception:
                 errors += 1
-                log.exception("Botkeep RSI scanner failed for %s", symbol)
+                log.exception("Botkeep RSI-Bollinger pullback scanner failed for %s", symbol)
 
         runtime.selected_symbols = list(manual_symbols)
         runtime.last_scan_at = datetime.now(timezone.utc)
