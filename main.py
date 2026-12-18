@@ -14,7 +14,7 @@ from app.api import app
 from app.charting import make_signal_chart
 from app.config import Settings
 from app.demo import DemoAccount
-from app.fx_rate import format_price, rate_source_line
+from app.fx_rate import format_price, format_toman_price, format_usdt_price, rate_source_line
 from app.gold_market import NerkhAraClient, POLL_SECONDS, estimate_bubble_toman, format_toman
 from app.market_data import WeexMarketData
 from app.market_context import MarketContextState, fetch_crypto_news, fetch_dxy_snapshot
@@ -194,10 +194,9 @@ async def run_crypto_scanner(settings: Settings) -> None:
                 f"تأیید کمکی RSI: {rsi_label}"
                 + (f" | RSI: {signal.rsi_value:.1f}" if signal.rsi_value is not None else "")
                 + "\n"
-                f"ورود: {format_price(entry)}\nحد ضرر: {format_price(stop)}\n"
-                f"TP1: {format_price(tp1)}\nTP2: {format_price(tp2)}\nTP3: {format_price(tp3)}\n"
+                f"ورود: {format_usdt_price(entry)}\nحد ضرر: {format_usdt_price(stop)}\n"
+                f"TP1: {format_usdt_price(tp1)}\nTP2: {format_usdt_price(tp2)}\nTP3: {format_usdt_price(tp3)}\n"
                 + market_context_summary() + "\n"
-                + (rate_source_line() + "\n" if rate_source_line() else "")
                 + (f"امتیاز اعتبار OB: {signal.ob_score:g}/100\n" if signal.ob_score is not None else "")
                 + f"زمان سیگنال: {entry_time}\n"
                 + ("ثبت در حساب دمو انجام شد." if position is not None else
@@ -269,9 +268,9 @@ async def run_crypto_scanner(settings: Settings) -> None:
         notify(
             f"📣 سیگنال استراتژی {signal.side} | {signal.symbol}\n"
             f"روش: {method_label}\n"
-            f"ورود: {format_price(entry)}\n"
-            f"حد ضرر: {format_price(stop)}\n"
-            f"TP1: {format_price(tp1)}\nTP2: {format_price(tp2)}\nTP3: {format_price(tp3)}\n"
+            f"ورود: {format_toman_price(entry)}\n"
+            f"حد ضرر: {format_toman_price(stop)}\n"
+            f"TP1: {format_toman_price(tp1)}\nTP2: {format_toman_price(tp2)}\nTP3: {format_toman_price(tp3)}\n"
             + market_context_summary() + "\n"
             + (rate_source_line() + "\n" if rate_source_line() else "")
             + (f"امتیاز اعتبار OB: {signal.ob_score:g}/100\n" if signal.ob_score is not None else "")
