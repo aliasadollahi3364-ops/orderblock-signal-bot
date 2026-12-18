@@ -140,7 +140,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
             age_text = f"؛ حدود {age} دقیقه از آخرین دریافت گذشته" if isinstance(age, (int, float)) else ""
             parts.append(f"شاخص دلار: آخرین داده موجود قدیمی است{age_text}؛ جهت فعلی تأیید نشده")
         else:
-            parts.append("شاخص دلار: فعلاً داده معتبر در دسترس نیست")
+            parts.append("شاخص دلار: داده در دسترس نیست")
         return "🗞 وضعیت خبر و بازار: " + " | ".join(parts or ["هنوز داده خبری دریافت نشده"]) + "؛ صرفاً اطلاع‌رسانی و بدون اثر بر سیگنال یا حد سود و ضرر."
 
     if os.getenv("BOTKEEP_RSI_ENGINE", "false").lower() == "true":
