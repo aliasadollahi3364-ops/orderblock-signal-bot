@@ -98,7 +98,23 @@ usd_rate = FreeMarketUsdRate()
 
 
 def format_price(price_usdt: float) -> str:
+    """Legacy dual-unit formatter for non-signal status notifications."""
     return usd_rate.format_price(price_usdt)
+
+
+def format_usdt_price(price_usdt: float) -> str:
+    """Format a price strictly in the exchange quote currency."""
+    return f"{float(price_usdt):.8g} USDT"
+
+
+def format_toman_price(price_usdt: float) -> str:
+    """Convert a USDT price to toman for display only; never fall back to USDT."""
+    rate = usd_rate.get_rate()
+    if rate is None:
+        return "نرخ تومان در دسترس نیست"
+    toman = float(price_usdt) * rate.toman
+    toman_text = f"{toman:,.2f}".rstrip("0").rstrip(".")
+    return f"{toman_text} تومان"
 
 
 def rate_source_line() -> str:
