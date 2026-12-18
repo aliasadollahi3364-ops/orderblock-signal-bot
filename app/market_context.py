@@ -16,10 +16,15 @@ logger = logging.getLogger(__name__)
 DXY_URLS = (
     "https://query1.finance.yahoo.com/v8/finance/chart/%5EDXY?range=5d&interval=15m",
 )
+DXY_FALLBACK_URL = "https://biquote.io/api/DXY"
+DXY_FALLBACK_OHLC_URL = "https://biquote.io/api/DXY/ohlc?interval=1h"
 NEWS_FEEDS = (
     ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
     ("Cointelegraph", "https://cointelegraph.com/rss"),
+    ("Decrypt", "https://decrypt.co/feed"),
+    ("Bitcoin Magazine", "https://bitcoinmagazine.com/feed"),
 )
+_NEWS_FEED_COOLDOWNS: dict[str, float] = {}
 CRYPTO_TERMS = (
     "bitcoin", "btc", "ethereum", "ether", "eth", "crypto", "cryptocurrency",
     "altcoin", "solana", "sol", "xrp", "ripple", "binance", "coinbase",
@@ -47,39 +52,99 @@ def _trend(values: list[float], lookback: int) -> str:
     return "خنثی"
 
 
+def _extract_ohlc_closes(payload: Any) -> list[float]:
+    """Accept common list/dict OHLC response shapes without assuming one vendor schema."""
+    rows = payload
+    if isinstance(payload, dict):
+        for key in ("candles", "data", "results", "ohlc"):
+            if isinstance(payload.get(key), list):
+                rows = payload[key]
+                break
+    if not isinstance(rows, list):
+        return []
+    closes: list[float] = []
+    for row in rows:
+        try:
+            if isinstance(row, dict):
+                value = next((row[key] for key in ("close", "c", "Close") if row.get(key) is not None), None)
+            elif isinstance(row, (list, tuple)) and len(row) >= 5:
+                value = row[4]
+            else:
+                value = None
+            if value is not None:
+                closes.append(float(value))
+        except (TypeError, ValueError):
+            continue
+    return closes[-400:]
+
+
 def fetch_dxy_snapshot(timeout: int = 7) -> dict[str, Any]:
-    """Fetch the DXY index itself from Yahoo chart API; never substitute a futures proxy."""
+    """Fetch DXY; use a clearly labelled third-party DXY quote if Yahoo's cash-index feed fails.
+
+    The fallback is never presented as an ICE-originated real-time index feed, and no
+    futures contract or broad trade-weighted dollar index is substituted.
+    """
     headers = {"User-Agent": "Mozilla/5.0 (compatible; MarketContextBot/1.0)"}
-    url = DXY_URLS[0]
+    errors: list[str] = []
+    for url in DXY_URLS:
+        try:
+            response = requests.get(url, headers=headers, timeout=timeout)
+            response.raise_for_status()
+            payload = response.json()
+            result = payload["chart"]["result"][0]
+            quote = result["indicators"]["quote"][0]
+            closes = [float(value) for value in quote.get("close", []) if value is not None][-400:]
+            if len(closes) < 2:
+                raise ValueError("DXY feed returned too few candles")
+            meta = result.get("meta", {})
+            price = float(meta.get("regularMarketPrice") or closes[-1])
+            previous = meta.get("chartPreviousClose") or meta.get("previousClose")
+            if not previous and len(closes) >= 97:
+                previous = closes[-97]
+            daily_change = _pct_change(price, float(previous)) if previous else None
+            return {
+                "symbol": "DXY", "price": price, "daily_change_pct": daily_change,
+                "trend_15m": _trend(closes, 1), "trend_1h": _trend(closes, 4),
+                "trend_4h": _trend(closes, 16),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "source": "Yahoo Finance chart (^DXY)", "status": "ok",
+            }
+        except Exception as exc:
+            errors.append(f"Yahoo Finance: {str(exc)[:180]}")
+            logger.warning("DXY Yahoo source failed: %s", exc)
+
     try:
-        response = requests.get(url, headers=headers, timeout=timeout)
-        response.raise_for_status()
-        payload = response.json()
-        result = payload["chart"]["result"][0]
-        quote = result["indicators"]["quote"][0]
-        closes = [float(value) for value in quote.get("close", []) if value is not None][-400:]
-        if len(closes) < 2:
-            raise ValueError("DXY feed returned too few candles")
-        meta = result.get("meta", {})
-        price = float(meta.get("regularMarketPrice") or closes[-1])
-        previous = meta.get("chartPreviousClose") or meta.get("previousClose")
-        if not previous and len(closes) >= 97:
-            previous = closes[-97]
-        daily_change = _pct_change(price, float(previous)) if previous else None
+        quote_response = requests.get(DXY_FALLBACK_URL, headers=headers, timeout=timeout)
+        quote_response.raise_for_status()
+        quote = quote_response.json()
+        price = float(quote.get("mid") or quote.get("price") or quote.get("last"))
+        if price <= 0:
+            raise ValueError("DXY fallback returned an invalid price")
+        daily_change_raw = quote.get("dayDiffPercent")
+        daily_change = float(daily_change_raw) if daily_change_raw is not None else None
+        closes: list[float] = []
+        try:
+            candle_response = requests.get(DXY_FALLBACK_OHLC_URL, headers=headers, timeout=timeout)
+            candle_response.raise_for_status()
+            closes = _extract_ohlc_closes(candle_response.json())
+        except Exception as candle_exc:
+            logger.warning("DXY fallback hourly candles unavailable: %s", candle_exc)
         return {
             "symbol": "DXY", "price": price, "daily_change_pct": daily_change,
-            "trend_15m": _trend(closes, 1), "trend_1h": _trend(closes, 4),
-            "trend_4h": _trend(closes, 16),
+            "trend_15m": "نامشخص", "trend_1h": _trend(closes, 1),
+            "trend_4h": _trend(closes, 4),
             "updated_at": datetime.now(timezone.utc).isoformat(),
-            "source": "Yahoo Finance chart (^DXY)", "status": "ok",
+            "source": "BiQuote DXY quote (third-party; not ICE official feed)",
+            "status": "ok", "source_note": "منبع جایگزین شخص ثالث؛ نه فید رسمی ICE",
         }
     except Exception as exc:
-        logger.warning("DXY source failed: %s", exc)
+        errors.append(f"BiQuote fallback: {str(exc)[:180]}")
+        logger.warning("DXY fallback source failed: %s", exc)
         return {
-            "symbol": "DXY", "status": "unavailable", "error": str(exc)[:500],
+            "symbol": "DXY", "status": "unavailable",
+            "error": " | ".join(errors)[:500],
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
-
 
 def _contains_term(text: str, term: str) -> bool:
     text = text.lower()
@@ -111,9 +176,21 @@ def fetch_crypto_news(per_feed: int = 12, timeout: int = 6) -> list[dict[str, An
     headers = {"User-Agent": "Mozilla/5.0 (compatible; MarketContextBot/1.0)"}
     found: dict[str, dict[str, Any]] = {}
     for source, url in NEWS_FEEDS:
+        if time.time() < _NEWS_FEED_COOLDOWNS.get(source, 0):
+            continue
         try:
             response = requests.get(url, headers=headers, timeout=timeout)
+            if response.status_code == 429:
+                retry_after = response.headers.get("Retry-After", "")
+                try:
+                    cooldown = max(300, min(int(retry_after), 7200))
+                except (TypeError, ValueError):
+                    cooldown = 900
+                _NEWS_FEED_COOLDOWNS[source] = time.time() + cooldown
+                logger.warning("Crypto RSS feed rate-limited: %s; cooling down for %ss", source, cooldown)
+                continue
             response.raise_for_status()
+            _NEWS_FEED_COOLDOWNS.pop(source, None)
             root = ET.fromstring(response.content)
             items = root.findall(".//item")[:per_feed]
             for item in items:
@@ -138,8 +215,8 @@ def fetch_crypto_news(per_feed: int = 12, timeout: int = 6) -> list[dict[str, An
                     "source": source, "published_at": published_iso,
                     "sentiment": sentiment, "impact": impact,
                 }
-        except Exception:
-            logger.exception("Crypto RSS feed failed: %s", source)
+        except Exception as exc:
+            logger.warning("Crypto RSS feed failed (%s): %s", source, exc)
     return sorted(
         found.values(),
         key=lambda item: item.get("published_at") or "",
