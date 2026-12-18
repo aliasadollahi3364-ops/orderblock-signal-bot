@@ -25,6 +25,7 @@ NEWS_FEEDS = (
     ("Bitcoin Magazine", "https://bitcoinmagazine.com/feed"),
 )
 _NEWS_FEED_COOLDOWNS: dict[str, float] = {}
+_LAST_DXY_SNAPSHOT: dict[str, Any] | None = None
 CRYPTO_TERMS = (
     "bitcoin", "btc", "ethereum", "ether", "eth", "crypto", "cryptocurrency",
     "altcoin", "solana", "sol", "xrp", "ripple", "binance", "coinbase",
@@ -50,6 +51,12 @@ def _trend(values: list[float], lookback: int) -> str:
     if change <= -0.03:
         return "نزولی"
     return "خنثی"
+
+
+def _remember_dxy_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
+    global _LAST_DXY_SNAPSHOT
+    _LAST_DXY_SNAPSHOT = dict(snapshot)
+    return snapshot
 
 
 def _extract_ohlc_closes(payload: Any) -> list[float]:
@@ -102,13 +109,13 @@ def fetch_dxy_snapshot(timeout: int = 7) -> dict[str, Any]:
             if not previous and len(closes) >= 97:
                 previous = closes[-97]
             daily_change = _pct_change(price, float(previous)) if previous else None
-            return {
+            return _remember_dxy_snapshot({
                 "symbol": "DXY", "price": price, "daily_change_pct": daily_change,
                 "trend_15m": _trend(closes, 1), "trend_1h": _trend(closes, 4),
                 "trend_4h": _trend(closes, 16),
                 "updated_at": datetime.now(timezone.utc).isoformat(),
                 "source": "Yahoo Finance chart (^DXY)", "status": "ok",
-            }
+            })
         except Exception as exc:
             errors.append(f"Yahoo Finance: {str(exc)[:180]}")
             logger.warning("DXY Yahoo source failed: %s", exc)
@@ -129,17 +136,31 @@ def fetch_dxy_snapshot(timeout: int = 7) -> dict[str, Any]:
             closes = _extract_ohlc_closes(candle_response.json())
         except Exception as candle_exc:
             logger.warning("DXY fallback hourly candles unavailable: %s", candle_exc)
-        return {
+        return _remember_dxy_snapshot({
             "symbol": "DXY", "price": price, "daily_change_pct": daily_change,
             "trend_15m": "نامشخص", "trend_1h": _trend(closes, 1),
             "trend_4h": _trend(closes, 4),
             "updated_at": datetime.now(timezone.utc).isoformat(),
             "source": "BiQuote DXY quote (third-party; not ICE official feed)",
             "status": "ok", "source_note": "منبع جایگزین شخص ثالث؛ نه فید رسمی ICE",
-        }
+        })
     except Exception as exc:
         errors.append(f"BiQuote fallback: {str(exc)[:180]}")
         logger.warning("DXY fallback source failed: %s", exc)
+        if _LAST_DXY_SNAPSHOT:
+            try:
+                last_updated = datetime.fromisoformat(_LAST_DXY_SNAPSHOT["updated_at"])
+                age_seconds = (datetime.now(timezone.utc) - last_updated).total_seconds()
+                if 0 <= age_seconds <= 6 * 60 * 60:
+                    stale = dict(_LAST_DXY_SNAPSHOT)
+                    stale.update({
+                        "status": "stale",
+                        "stale_age_minutes": round(age_seconds / 60),
+                        "error": "Latest refresh failed; showing last successful DXY snapshot.",
+                    })
+                    return stale
+            except (KeyError, TypeError, ValueError):
+                pass
         return {
             "symbol": "DXY", "status": "unavailable",
             "error": " | ".join(errors)[:500],
