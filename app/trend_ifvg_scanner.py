@@ -227,7 +227,7 @@ class TrendIFVGUnifiedScanner:
             "exit_type": kind, "entry": tr.entry, "price": price,
             "opened_at": tr.opened_at, "time": when,
             "realized_pnl": pos.realized_pnl if pos else 0.0,
-            "outcome": "WIN" if kind == "TP3" else "LOSS",
+            "outcome": "WIN" if (pos.realized_pnl > 0 if pos else kind == "TP3") else "LOSS" if (pos.realized_pnl < 0 if pos else kind != "TP3") else "BREAKEVEN",
         })
         runtime.persist_demo_state()
 
