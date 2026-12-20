@@ -127,8 +127,8 @@ async def run_crypto_scanner(settings: Settings) -> None:
         status = ("ثبت در حساب دمو انجام شد؛ معاملات واقعی خاموش"
                   if signal.get("demo_registered") else
                   "معامله دمو ثبت نشد؛ معاملات واقعی خاموش")
-        extra = (f"روش: {signal.get('source', 'TT_IFVG')} | تایم‌فریم: {signal.get('timeframe', '15m')}\\n"
-                 f"زمان: {signal.get('time', 'نامشخص')}\\n{status}")
+        extra = (f"روش: {signal.get('source', 'TT_IFVG')} | تایم‌فریم: {signal.get('timeframe', '15m')}\n"
+                 f"زمان: {signal.get('time', 'نامشخص')}\n{status}")
         usd_message, toman_message = format_signal_messages(
             signal["symbol"], signal["side"], signal["entry"], signal["stop"],
             signal["tp1"], signal["tp2"], signal["tp3"], rate, extra,
@@ -378,7 +378,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
                 f"جهت: {event.get('side', '')}\n"
                 f"قیمت برخورد: {format_price(float(event.get('price', 0)))}\n"
                 f"ورود: {format_price(float(event.get('entry', 0)))}\n"
-                + (rate_source_line() + "\\\n" if rate_source_line() else "")
+                + (rate_source_line() + "\\n" if rate_source_line() else "")
                 + f"سود/زیان تحقق‌یافته تا این مرحله: {pnl:+.4f} USDT\n"
                 + (
                     "۳۳٪ حجم بسته شد؛ حد ضرر به نقطه ورود منتقل شد."
@@ -520,7 +520,7 @@ async def run_gold_price_report(settings: Settings) -> None:
                     ]
                     await bot.send_message(
                         chat_id=settings.telegram_chat_id,
-                        text="\\n".join(lines),
+                        text="\n".join(lines),
                         disable_web_page_preview=True,
                     )
                     next_report_at = now + timedelta(hours=2)
