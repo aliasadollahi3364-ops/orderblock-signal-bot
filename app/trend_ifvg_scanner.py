@@ -218,6 +218,8 @@ class TrendIFVGUnifiedScanner:
         pos = runtime.account.get_open_position(symbol, "TT_IFVG_UNIFIED")
         if pos:
             runtime.account._close_fraction(pos, 1.0, price)
+            if kind == "TP3":
+                pos.tp3_done = True
             pos.closed = True
         runtime.closed_trade_events.append({
             "symbol": symbol, "side": "BUY" if tr.direction == 1 else "SELL",
@@ -399,7 +401,7 @@ class TrendIFVGUnifiedScanner:
             break
         # The Pine source classifies IFVG BUY/SELL by line position vs. tL,
         # independently from the bullish/bearish inversion's visual direction.
-        if detected and not state.range_active and not state.breakout_pending_dir and not (range_long or range_short):
+        if detected and math.isfinite(tl) and not state.range_active and not state.breakout_pending_dir and not (range_long or range_short):
             direction = 1 if detected["line"] >= tl else -1
             entry = detected["line"]
             return {
