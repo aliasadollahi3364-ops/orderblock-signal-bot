@@ -379,8 +379,8 @@ class TrendIFVGUnifiedScanner:
             runtime.account.open_position(
                 symbol=symbol, side=side, entry=entry, stop=stop, opened_at=when,
                 risk_percent=1.0, risk_reward=3.0, method="TT_IFVG_UNIFIED",
-                signal_sources=("TT_IFVG_UNIFIED",), tp1_fraction=0.000001,
-                tp2_fraction=0.000001,
+                signal_sources=("TT_IFVG_UNIFIED",), tp1_fraction=1.0 / 3.0,
+                tp2_fraction=1.0 / 3.0,
             )
         except ValueError as exc:
             self.notify(
@@ -630,7 +630,7 @@ class TrendIFVGUnifiedScanner:
                     if state.trade is None and persisted:
                         direction = 1 if persisted.side is Side.LONG else -1
                         state.trade = TradeState(
-                            direction, persisted.entry, persisted.initial_stop,
+                            direction, persisted.entry, persisted.stop,
                             persisted.tp1, persisted.tp2, persisted.tp3, persisted.method,
                             persisted.opened_at or when, persisted.tp1_done, persisted.tp2_done,
                         )
