@@ -143,6 +143,24 @@ async def run_crypto_scanner(settings: Settings) -> None:
             parts.append("شاخص دلار: داده در دسترس نیست")
         return "🗞 وضعیت خبر و بازار: " + " | ".join(parts or ["هنوز داده خبری دریافت نشده"]) + "؛ صرفاً اطلاع‌رسانی و بدون اثر بر سیگنال یا حد سود و ضرر."
 
+    if os.getenv("BOTKEEP_IFVG_ENGINE", "false").lower() == "true":
+        from app.ifvg_scanner import IFVGSniperScanner
+
+        scanner = IFVGSniperScanner(
+            market_data=market_data,
+            timeframe=settings.timeframe_entry,
+            notify=notify,
+        )
+        logger.info(
+            "IFVG Sniper Engine scanner started on %s; manual symbols only; demo-only.",
+            settings.timeframe_entry,
+        )
+        try:
+            await asyncio.to_thread(scanner.run_forever, settings.scan_interval_seconds)
+        finally:
+            market_data.close()
+        return
+
     if os.getenv("BOTKEEP_RSI_ENGINE", "false").lower() == "true":
         from app.rsi_scanner import RsiEntryScanner
 
