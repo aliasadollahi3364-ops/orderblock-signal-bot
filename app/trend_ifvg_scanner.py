@@ -414,9 +414,26 @@ class TrendIFVGUnifiedScanner:
         risk = abs(entry - stop)
         side = Side.LONG if direction == 1 else Side.SHORT
         try:
+            # Keep Pine's 1% risk as a ceiling, but scale the demo quantity
+            # down when free margin cannot support the full risk-sized position.
+            # Include the entry fee in the available-margin budget so the
+            # balance does not become negative immediately after booking.
+            account = runtime.account
+            free_margin = float(account.free_margin)
+            balance = float(account.balance or 0.0)
+            leverage = float(account.leverage)
+            fee_rate = float(account.fee_rate)
+            if free_margin <= 0 or balance <= 0 or leverage <= 0 or entry <= 0 or risk <= 0:
+                raise ValueError("No usable free demo margin for a risk-sized position.")
+            margin_budget = free_margin / (1.0 + leverage * fee_rate)
+            affordable_risk_cash = margin_budget * leverage * risk / entry
+            affordable_risk_percent = affordable_risk_cash / balance * 100.0
+            effective_risk_percent = min(1.0, affordable_risk_percent)
+            if effective_risk_percent <= 0:
+                raise ValueError("No usable free demo margin for a risk-sized position.")
             runtime.account.open_position(
                 symbol=symbol, side=side, entry=entry, stop=stop, opened_at=when,
-                risk_percent=1.0, risk_reward=3.0, method="TT_IFVG_UNIFIED",
+                risk_percent=effective_risk_percent, risk_reward=3.0, method="TT_IFVG_UNIFIED",
                 signal_sources=("TT_IFVG_UNIFIED",), tp1_fraction=1.0 / 3.0,
                 tp2_fraction=1.0 / 3.0,
             )
