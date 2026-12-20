@@ -32,8 +32,8 @@ The bot is intentionally limited to these strategy and market features:
 ## Scanner and runtime support
 
 - The crypto entry timeframe is configurable as `5m` or `15m` through `TIMEFRAME_ENTRY`; unsupported values are rejected.
-- Dedicated launchers keep deployments separate: HOKAS uses `python deploy/hokas/main.py` (15m), and Botkeep uses `python deploy/botkeep/main.py` (5m).
-- Both launchers use the same strategy implementation, but each hosting service retains its own SQLite database, manual symbols, demo account and history. Never copy one host's database into the other.
+- Dedicated launchers keep deployments separate: HOKAS uses `python deploy/hokas/main.py` (15m OB/trendline engine), while Botkeep uses `python deploy/botkeep/main.py` (15m IFVG Sniper engine).
+- HOKAS and Botkeep share application support code but select different strategy engines. Each hosting service retains its own SQLite database, manual symbols, demo account and history. Never copy one host's database into the other.
 
 - Only manually selected WEEX symbols are scanned; the manual symbol list is persisted.
 - The integrated 4H OB radar changes scan priority by distance to an eligible OB; it does not change entry rules.
@@ -56,8 +56,8 @@ The bot is intentionally limited to these strategy and market features:
 - Default demo balance: **100 USDT**.
 - Default margin per trade: **5 USDT**.
 - Default leverage: **5x**.
-- RSI divergence display is enabled at startup.
-- No standalone RSI/Bollinger entry engine, independent gold signal engine, liquidity strategy, or legacy alternate strategy is run.
+- HOKAS retains its configured RSI-divergence context; Botkeep runs IFVG-only entries.
+- Botkeep does not run the previous RSI/Bollinger entry engine or the shared OB/trendline entry scanner.
 
 ## Persistence
 
