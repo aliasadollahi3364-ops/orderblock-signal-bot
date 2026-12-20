@@ -85,6 +85,9 @@ def test_unified_open_scales_position_to_available_demo_margin(monkeypatch):
     )
     # The 1% risk-sized BCH position would need more margin than is free.
     account.balance = 2.0
+    account.positions["reserved-margin"] = SimpleNamespace(
+        closed=False, margin_allocated=1.9
+    )
     monkeypatch.setattr(runtime, "account", account)
     monkeypatch.setattr(runtime, "closed_trade_events", [])
     monkeypatch.setattr(runtime, "persist_demo_state", lambda: None)
@@ -100,8 +103,9 @@ def test_unified_open_scales_position_to_available_demo_margin(monkeypatch):
     assert opened is True
     position = account.get_open_position("BCH/USDT:USDT", "TT_IFVG_UNIFIED")
     assert position is not None
-    assert position.margin_allocated <= account.balance + position.margin_allocated
-    assert account.margin_used <= account.balance
+    full_size_margin = (2.0 * 0.01 / abs(183.21 - 185.13086)) * 183.21 / 5.0
+    assert position.margin_allocated < full_size_margin
+    assert account.margin_used <= account.balance + 1e-9
     assert position.quantity_initial > 0
     assert position.stop == pytest.approx(185.13086)
     assert position.tp1 == pytest.approx(181.28914)
