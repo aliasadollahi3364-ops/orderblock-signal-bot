@@ -12,7 +12,8 @@ sys.path.insert(0, str(ROOT))
 # This deployment is intentionally isolated from HOKAS.
 # Force Botkeep to use the supplied IFVG Sniper strategy on confirmed 15m candles.
 os.environ["TIMEFRAME_ENTRY"] = "15m"
-os.environ["BOTKEEP_IFVG_ENGINE"] = "true"
+os.environ["BOTKEEP_IFVG_ENGINE"] = "false"
+os.environ["BOTKEEP_TT_IFVG_ENGINE"] = "true"
 os.environ["BOTKEEP_RSI_ENGINE"] = "false"
 os.environ["ENABLE_GOLD_PRICE_REPORT"] = "false"
 # Keep HOKAS-only crypto news and DXY monitoring disabled here.
