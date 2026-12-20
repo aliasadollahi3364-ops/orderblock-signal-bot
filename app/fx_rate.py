@@ -86,7 +86,7 @@ def format_signal_messages(symbol: str, side: str, entry: float, stop: float,
         if toman_lines is not None:
             toman_lines.append(extra)
     if rate and toman_lines is not None:
-        toman_lines.append(f"نرخ تبدیل: {rate.toman:,.0f} تومان برای هر USDT")
+        toman_lines.append(f"نرخ تبدیل: {rate.toman:,.0f} تومان برای هر تتر")
     return "\n".join(usd_lines), "\n".join(toman_lines) if toman_lines is not None else None
 
 usd_rate = NobitexUsdRate()
