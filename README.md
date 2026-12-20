@@ -32,7 +32,7 @@ The bot is intentionally limited to these strategy and market features:
 ## Scanner and runtime support
 
 - The crypto entry timeframe is configurable as `5m` or `15m` through `TIMEFRAME_ENTRY`; unsupported values are rejected.
-- Dedicated launchers keep deployments separate: HOKAS uses `python deploy/hokas/main.py` (15m OB/trendline engine), while Botkeep uses `python deploy/botkeep/main.py` (15m IFVG Sniper engine).
+- Dedicated launchers keep deployments separate: HOKAS uses `python deploy/hokas/main.py` (15m OB/trendline engine), while Botkeep uses `python deploy/botkeep/main.py` (15m unified Trend Targets + IFVG engine).
 - HOKAS and Botkeep share application support code but select different strategy engines. Each hosting service retains its own SQLite database, manual symbols, demo account and history. Never copy one host's database into the other.
 
 - Only manually selected WEEX symbols are scanned; the manual symbol list is persisted.
@@ -50,14 +50,24 @@ The bot is intentionally limited to these strategy and market features:
 - News sentiment labels are heuristic headline hints, not verified market-impact analysis. News and DXY are informational only: they do not alter entry rules, block signals, or change TP/SL logic.
 - Enabled by the HOKAS launcher only. Botkeep explicitly keeps both additions disabled. Settings: `ENABLE_CRYPTO_NEWS`, `ENABLE_DXY`, `NEWS_POLL_SECONDS`, `DXY_POLL_SECONDS`.
 
+## Botkeep unified strategy
+
+- Trend Targets: custom three-colour baseline, ADX/DMI, EMA50, volume and candle-quality filters, breakout setup and pullback confirmation.
+- Smart Range: detects the current chart timeframe's 8-bar range and requires a next-candle breakout confirmation.
+- IFVG: 120-structure hidden FVG memory, 60-bar expiry, Balanced quality thresholds, and direction chosen by the IFVG line's position relative to the three-colour baseline.
+- One shared active trade per symbol; Trend Targets has priority over IFVG when both signal on the same candle.
+- Trend SL = ATR(14) × 3.5; IFVG SL = ATR(14) × 2.0. TP1/TP2/TP3 = 1R/2R/3R.
+- TP1 and TP2 are milestone notifications only; SL remains fixed. SL closes the whole demo trade immediately; otherwise TP3 closes it. SL wins a same-candle SL/TP conflict.
+- The scanner accepts confirmed 15m candles only. Existing legacy Botkeep demo positions continue using their stored ledger exit rules until closed.
+
 ## Safety and defaults
 
 - Demo trading only. `LIVE_TRADING_ENABLED=true` is rejected at startup.
 - Default demo balance: **100 USDT**.
 - Default margin per trade: **5 USDT**.
 - Default leverage: **5x**.
-- HOKAS retains its configured RSI-divergence context; Botkeep runs IFVG-only entries.
-- Botkeep does not run the previous RSI/Bollinger entry engine or the shared OB/trendline entry scanner.
+- HOKAS retains its configured RSI-divergence context. Botkeep runs the uploaded TT PRO + IFVG Sniper logic with one shared per-symbol trade state.
+- Botkeep does not run the previous RSI/Bollinger entry engine or the separate legacy OB/trendline scanner.
 
 ## Persistence
 
