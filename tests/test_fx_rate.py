@@ -36,7 +36,8 @@ def test_signal_messages_are_separate_and_use_one_supplied_rate():
     assert "قیمت ورود: 9,500,000,000 تومان" in toman
     assert "قیمت استاپ: 9,310,000,000 تومان" in toman
     assert "تیپی ۳: 10,070,000,000 تومان" in toman
-    assert " USDT" not in toman\n    assert "برای هر تتر" in toman
+    assert " USDT" not in toman
+    assert "برای هر تتر" in toman
 
 
 def test_signal_messages_omit_toman_when_rate_unavailable():
