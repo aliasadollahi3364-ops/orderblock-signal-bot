@@ -237,51 +237,103 @@ class TrendIFVGUnifiedScanner:
             return
         if tr.opened_at and when <= tr.opened_at:
             return
-        hit_sl = c.low <= tr.stop if tr.direction == 1 else c.high >= tr.stop
-        hit1 = c.high >= tr.tp1 if tr.direction == 1 else c.low <= tr.tp1
-        hit2 = c.high >= tr.tp2 if tr.direction == 1 else c.low <= tr.tp2
-        hit3 = c.high >= tr.tp3 if tr.direction == 1 else c.low <= tr.tp3
         pos = runtime.account.get_open_position(symbol, "TT_IFVG_UNIFIED")
-        # SL has priority if SL and any target are touched in the same candle.
-        if hit_sl:
-            self._close_demo(symbol, tr, tr.stop, when, "SL")
+        if pos is None or pos.closed:
+            state.trade = None
+            return
+
+        long_side = tr.direction == 1
+        stop_hit = c.low <= tr.stop if long_side else c.high >= tr.stop
+        hit1 = c.high >= tr.tp1 if long_side else c.low <= tr.tp1
+        hit2 = c.high >= tr.tp2 if long_side else c.low <= tr.tp2
+        hit3 = c.high >= tr.tp3 if long_side else c.low <= tr.tp3
+
+        # Protective stop always wins if it and a target are touched in one candle.
+        if stop_hit:
+            exit_price = tr.stop
+            self._close_demo(symbol, tr, exit_price, when, "SL")
             state.losses += 1
             state.trade = None
             self.notify(
                 f"🛑 حد ضرر فعال شد | {symbol}\nمنبع: {tr.source}\n"
-                f"ورود: {tr.entry:g}\nخروج: {tr.stop:g}\nحساب دمو؛ معاملات واقعی خاموش"
+                f"ورود: {tr.entry:g}\nخروج: {exit_price:g}\n"
+                f"حجم بسته‌شده: تمام حجم باقی‌مانده\n"
+                "حساب دمو؛ معاملات واقعی خاموش"
             )
             return
-        # TP1 and TP2 are milestones only. They do not partially close or move SL.
+
+        # One profit stage per confirmed candle. _close_fraction uses a fraction
+        # of original quantity, so 1/3 + 1/3 leaves exactly 1/3 for TP3.
         if not tr.tp1_hit and hit1:
+            closed_qty = runtime.account._close_fraction(pos, 1.0 / 3.0, tr.tp1)
             tr.tp1_hit = True
-            if pos:
-                pos.tp1_done = True
+            pos.tp1_done = True
+            pos.stop = pos.entry
+            tr.stop = pos.entry
             runtime.closed_trade_events.append({
-                "symbol": symbol, "side": "BUY" if tr.direction == 1 else "SELL",
-                "method": "TT_IFVG_UNIFIED", "type": "TP1", "price": tr.tp1,
-                "entry": tr.entry, "time": when, "realized_pnl": pos.realized_pnl if pos else 0.0,
+                "symbol": symbol, "side": "BUY" if long_side else "SELL",
+                "method": "TT_IFVG_UNIFIED", "type": "TP1_PARTIAL",
+                "price": tr.tp1, "entry": tr.entry, "time": when,
+                "quantity_closed": closed_qty, "quantity_remaining": pos.quantity_remaining,
+                "stop_after": tr.stop, "realized_pnl": pos.realized_pnl,
             })
             runtime.persist_demo_state()
-            self.notify(f"🎯 TP1 HIT | {symbol} | {tr.tp1:g} | معامله ادامه دارد؛ حد ضرر ثابت")
-        if not tr.tp2_hit and hit2:
+            self.notify(
+                f"🎯 TP1 | {symbol} | قیمت: {tr.tp1:g}\n"
+                f"بسته‌شده: {closed_qty:.8g} (۳۳٪ حجم اولیه)\n"
+                f"باقی‌مانده: {pos.quantity_remaining:.8g}\n"
+                f"حد ضرر جدید: سر‌به‌سر {tr.stop:g}\nحساب دمو"
+            )
+            # If the same candle also crossed the newly raised stop, protect
+            # the remainder conservatively rather than assuming an intrabar path.
+            moved_stop_hit = c.low <= tr.stop if long_side else c.high >= tr.stop
+            if moved_stop_hit:
+                self._close_demo(symbol, tr, tr.stop, when, "BREAK_EVEN_STOP")
+                state.trade = None
+                self.notify(
+                    f"🛡 حد ضرر سر‌به‌سر فعال شد | {symbol}\n"
+                    f"خروج باقی‌مانده: {tr.stop:g}\nحساب دمو"
+                )
+            return
+
+        if tr.tp1_hit and not tr.tp2_hit and hit2:
+            closed_qty = runtime.account._close_fraction(pos, 1.0 / 3.0, tr.tp2)
             tr.tp2_hit = True
-            if pos:
-                pos.tp2_done = True
+            pos.tp2_done = True
+            pos.stop = tr.tp1
+            tr.stop = tr.tp1
             runtime.closed_trade_events.append({
-                "symbol": symbol, "side": "BUY" if tr.direction == 1 else "SELL",
-                "method": "TT_IFVG_UNIFIED", "type": "TP2", "price": tr.tp2,
-                "entry": tr.entry, "time": when, "realized_pnl": pos.realized_pnl if pos else 0.0,
+                "symbol": symbol, "side": "BUY" if long_side else "SELL",
+                "method": "TT_IFVG_UNIFIED", "type": "TP2_PARTIAL",
+                "price": tr.tp2, "entry": tr.entry, "time": when,
+                "quantity_closed": closed_qty, "quantity_remaining": pos.quantity_remaining,
+                "stop_after": tr.stop, "realized_pnl": pos.realized_pnl,
             })
             runtime.persist_demo_state()
-            self.notify(f"🎯 TP2 HIT | {symbol} | {tr.tp2:g} | معامله تا TP3 ادامه دارد")
-        if hit3:
+            self.notify(
+                f"🎯 TP2 | {symbol} | قیمت: {tr.tp2:g}\n"
+                f"بسته‌شده: {closed_qty:.8g} (۳۳٪ حجم اولیه)\n"
+                f"باقی‌مانده: {pos.quantity_remaining:.8g}\n"
+                f"حد ضرر جدید: TP1 = {tr.stop:g}\nحساب دمو"
+            )
+            moved_stop_hit = c.low <= tr.stop if long_side else c.high >= tr.stop
+            if moved_stop_hit:
+                self._close_demo(symbol, tr, tr.stop, when, "TP1_TRAILING_STOP")
+                state.trade = None
+                self.notify(
+                    f"🔒 حد ضرر متحرک فعال شد | {symbol}\n"
+                    f"خروج باقی‌مانده: {tr.stop:g}\nحساب دمو"
+                )
+            return
+
+        if tr.tp2_hit and hit3:
             self._close_demo(symbol, tr, tr.tp3, when, "TP3")
             state.wins += 1
             state.trade = None
             self.notify(
                 f"🏆 TP3 تکمیل شد | {symbol}\nمنبع: {tr.source}\n"
-                f"ورود: {tr.entry:g}\nخروج: {tr.tp3:g}\nحساب دمو؛ معاملات واقعی خاموش"
+                f"ورود: {tr.entry:g}\nخروج: {tr.tp3:g}\n"
+                "تمام حجم باقی‌مانده بسته شد؛ حساب دمو"
             )
 
     def _manage_legacy(self, symbol: str, c: Candle, when: str):
