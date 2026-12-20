@@ -346,7 +346,8 @@ class IFVGSniperScanner:
 
                 state = self._states.setdefault(symbol, SymbolState())
                 previous_close: float | None = None
-                if state.last_bar is not None:
+                rebuilding = state.last_bar is None
+                if not rebuilding:
                     # State is already warm; only append candles newer than the cursor.
                     prior = [c for c in candles if c.timestamp <= state.last_bar]
                     previous_close = prior[-1].close if prior else None
@@ -357,10 +358,12 @@ class IFVGSniperScanner:
                     continue
 
                 # On first boot, rebuild hidden-FVG memory from history but only
-                # permit a live signal on the newest closed candle.
+                # manage any pre-existing demo position on the latest bar. This
+                # avoids replaying old candles against already-updated TP/SL state.
                 for index, candle in enumerate(new_candles):
                     is_latest = index == len(new_candles) - 1
-                    self._manage_positions(symbol, candle)
+                    if not rebuilding or is_latest:
+                        self._manage_positions(symbol, candle)
                     allow_entry = symbol in manual_symbols and is_latest
                     signal, _ = self._advance(
                         symbol, candle, previous_close, allow_entry=allow_entry
