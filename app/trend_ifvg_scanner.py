@@ -251,11 +251,20 @@ class TrendIFVGUnifiedScanner:
         # Protective stop always wins if it and a target are touched in one candle.
         if stop_hit:
             exit_price = tr.stop
-            self._close_demo(symbol, tr, exit_price, when, "SL")
-            state.losses += 1
+            stop_kind = (
+                "TP1_TRAILING_STOP" if tr.tp2_hit
+                else "BREAK_EVEN_STOP" if tr.tp1_hit
+                else "SL"
+            )
+            self._close_demo(symbol, tr, exit_price, when, stop_kind)
+            if stop_kind == "SL":
+                state.losses += 1
+            else:
+                state.wins += 1
             state.trade = None
+            stop_label = "حد ضرر اولیه" if stop_kind == "SL" else "حد ضرر متحرک"
             self.notify(
-                f"🛑 حد ضرر فعال شد | {symbol}\nمنبع: {tr.source}\n"
+                f"🛑 {stop_label} فعال شد | {symbol}\nمنبع: {tr.source}\n"
                 f"ورود: {tr.entry:g}\nخروج: {exit_price:g}\n"
                 f"حجم بسته‌شده: تمام حجم باقی‌مانده\n"
                 "حساب دمو؛ معاملات واقعی خاموش"
