@@ -14,7 +14,10 @@ from app.api import app
 from app.charting import make_signal_chart
 from app.config import Settings
 from app.demo import DemoAccount
-from app.fx_rate import (format_price, format_toman_price, format_usdt_price, rate_source_line,\n                         format_signal_messages, usd_rate)
+from app.fx_rate import (
+    format_price, format_toman_price, format_usdt_price, rate_source_line,
+    format_signal_messages, usd_rate,
+)
 from app.gold_market import NerkhAraClient, POLL_SECONDS, estimate_bubble_toman, format_toman
 from app.market_data import WeexMarketData
 from app.market_context import MarketContextState, fetch_crypto_news, fetch_dxy_snapshot
