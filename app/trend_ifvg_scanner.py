@@ -234,11 +234,11 @@ class TrendIFVGUnifiedScanner:
         else:
             self.notify(
                 f"🚨 سیگنال {signal.get('source', 'TT_IFVG')} "
-                f"{'BUY' if direction == 1 else 'SELL'} | {symbol} | ۱۵ دقیقه\\n"
-                f"ورود: {entry:g}\\nحد ضرر: {stop:g}\\n"
-                f"TP1: {entry + direction * risk:g}\\n"
-                f"TP2: {entry + direction * risk * 2:g}\\n"
-                f"TP3: {entry + direction * risk * 3:g}\\n"
+                f"{'BUY' if direction == 1 else 'SELL'} | {symbol} | ۱۵ دقیقه\n"
+                f"ورود: {entry:g}\nحد ضرر: {stop:g}\n"
+                f"TP1: {entry + direction * risk:g}\n"
+                f"TP2: {entry + direction * risk * 2:g}\n"
+                f"TP3: {entry + direction * risk * 3:g}\n"
                 + ("معامله دمو ثبت شد؛ معاملات واقعی خاموش" if registered
                    else "معامله دمو ثبت نشد؛ معاملات واقعی خاموش")
             )
