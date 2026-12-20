@@ -222,7 +222,11 @@ def _performance_panel_text() -> str:
         f"موجودی اولیه: {acct.initial_balance:.2f} USDT",
         f"موجودی فعلی: {float(acct.balance or 0):.2f} USDT",
         f"معاملات باز: {len(acct.open_positions)}",
-        *_performance_lines("آمار استراتژی اصلی", _main_closed_pnls()),
+        *_performance_lines(
+            "آمار استراتژی IFVG Sniper" if os.getenv("BOTKEEP_IFVG_ENGINE", "false").lower() == "true"
+            else "آمار استراتژی اصلی",
+            _main_closed_pnls(),
+        ),
         "",
         "معاملات واقعی: خاموش",
     ]
