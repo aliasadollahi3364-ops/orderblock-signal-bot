@@ -1,4 +1,4 @@
-"""Botkeep launcher: RSI Entry Engine on confirmed 15-minute candles."""
+"""Botkeep launcher: IFVG Sniper Engine on confirmed 15-minute candles."""
 from __future__ import annotations
 
 import asyncio
@@ -10,9 +10,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 # This deployment is intentionally isolated from HOKAS.
-# Override any stale Botkeep environment value to match RSI Segnal.txt.
+# Force Botkeep to use the supplied IFVG Sniper strategy on confirmed 15m candles.
 os.environ["TIMEFRAME_ENTRY"] = "15m"
-os.environ["BOTKEEP_RSI_ENGINE"] = "true"
+os.environ["BOTKEEP_IFVG_ENGINE"] = "true"
+os.environ["BOTKEEP_RSI_ENGINE"] = "false"
 os.environ["ENABLE_GOLD_PRICE_REPORT"] = "false"
 # Keep HOKAS-only crypto news and DXY monitoring disabled here.
 os.environ["ENABLE_CRYPTO_NEWS"] = "false"
