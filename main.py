@@ -146,6 +146,24 @@ async def run_crypto_scanner(settings: Settings) -> None:
     if os.getenv("BOTKEEP_IFVG_ENGINE", "false").lower() == "true":
         from app.ifvg_scanner import IFVGSniperScanner
 
+        # Cancel obsolete unfilled OB/limit setups; preserve the demo balance,
+        # open positions, trade history, selected symbols and Telegram settings.
+        migration_time = int(datetime.now(timezone.utc).timestamp() * 1000)
+        cancelled = []
+        for symbol in list(runtime.pending_limits.setups):
+            cancelled.extend(runtime.pending_limits.cancel(
+                symbol, migration_time,
+                "استراتژی Botkeep به IFVG Sniper تغییر کرد؛ سفارش‌های لیمیت قدیمی لغو شدند",
+            ))
+        if cancelled:
+            runtime.persist_pending_limits()
+            for item in cancelled:
+                notify(
+                    f"⚪ سفارش لیمیت قدیمی لغو شد | {item.symbol}\n"
+                    f"شماره: {item.leg_number} | قیمت: {item.price:g}\n"
+                    "معامله‌های باز و حساب دمو حفظ شدند؛ معاملات واقعی خاموش."
+                )
+
         scanner = IFVGSniperScanner(
             market_data=market_data,
             timeframe=settings.timeframe_entry,
