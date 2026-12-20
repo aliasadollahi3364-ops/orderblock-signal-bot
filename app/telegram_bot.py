@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 
 from telegram import ReplyKeyboardMarkup, Update
 from telegram.ext import Application, ApplicationBuilder, CommandHandler, ContextTypes, MessageHandler, filters
@@ -16,20 +17,20 @@ logger = logging.getLogger(__name__)
 TEMP_MESSAGE_TTL_SECONDS = 120
 
 def _main_menu(enable_gold_price_report: bool = True) -> ReplyKeyboardMarkup:
+    ifvg_mode = os.getenv("BOTKEEP_IFVG_ENGINE", "false").lower() == "true"
     rows = [
         ["/status", "/demo"],
         ["/open", "/stats"],
         ["/history", "/panel"],
         ["/symbols", "/add", "/remove"],
-        ["/radar"],
-        ["/market", "/news"],
     ]
+    if not ifvg_mode:
+        rows.extend([["/radar"], ["/market", "/news"]])
     if enable_gold_price_report:
         rows.append(["🥇 نرخ لحظه‌ای طلا"])
-    rows.extend([
-        ["⚙️ تنظیمات کلی استراتژی"],
-        ["/help", "/menu"],
-    ])
+    if not ifvg_mode:
+        rows.append(["⚙️ تنظیمات کلی استراتژی"])
+    rows.append(["/help", "/menu"])
     return ReplyKeyboardMarkup(
         rows,
         resize_keyboard=True,
@@ -88,7 +89,13 @@ async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
     text = (update.effective_message.text or "").strip()
     if text == "⚙️ تنظیمات کلی استراتژی":
-        await strategy_settings(update, context)
+        if os.getenv("BOTKEEP_IFVG_ENGINE", "false").lower() == "true":
+            await _reply_temporary(
+                update, context,
+                "موتور IFVG Sniper فعال است؛ فیلتر Balanced و حد ضرر ATR × 1.5 ثابت هستند.",
+            )
+        else:
+            await strategy_settings(update, context)
     elif text == "🥇 نرخ لحظه‌ای طلا":
         if context.application.bot_data.get("enable_gold_price_report", True):
             await gold_price(update, context)
@@ -210,7 +217,8 @@ def _performance_panel_text() -> str:
     lines = [
         "📊 پنل عملکرد حساب دمو",
         "",
-        "💰 حساب استراتژی اصلی (OB و خط روند)",
+        ("💰 حساب استراتژی IFVG Sniper" if os.getenv("BOTKEEP_IFVG_ENGINE", "false").lower() == "true"
+         else "💰 حساب استراتژی اصلی (OB و خط روند)"),
         f"موجودی اولیه: {acct.initial_balance:.2f} USDT",
         f"موجودی فعلی: {float(acct.balance or 0):.2f} USDT",
         f"معاملات باز: {len(acct.open_positions)}",
@@ -494,12 +502,15 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             "/demo - موجودی حساب دمو\n/open - معاملات باز دمو\n/stats - آمار دمو\n"
             "/panel - پنل حساب دمو\n/history - تاریخچه دمو\n"
             "فقط نام ارز را بفرست - افزودن نماد دستی (مثلاً BTC یا RENDER)\n/add نماد - افزودن با دستور\n/remove نماد - حذف نماد\n/symbols - فهرست نمادها\n"
-            "/radar - فهرست ارزهای نزدیک به اردربلاک\n"
-            "/market - وضعیت DXY و روندهای ۱۵ دقیقه، ۱ ساعت و ۴ ساعت\n"
-            "/news - آخرین اخبار کریپتو\n"
-            "/strategy - تنظیمات کلی استراتژی\n"
-            "/strategy نام_گزینه on|off|عدد - تغییر تنظیم\n"
-            "/menu - منوی اصلی\n/help - راهنما",
+            + (
+                "" if os.getenv("BOTKEEP_IFVG_ENGINE", "false").lower() == "true" else
+                "/radar - فهرست ارزهای نزدیک به اردربلاک\n"
+                "/market - وضعیت DXY و روندهای ۱۵ دقیقه، ۱ ساعت و ۴ ساعت\n"
+                "/news - آخرین اخبار کریپتو\n"
+                "/strategy - تنظیمات کلی استراتژی\n"
+                "/strategy نام_گزینه on|off|عدد - تغییر تنظیم\n"
+            )
+            + "/menu - منوی اصلی\n/help - راهنما",
             reply_markup=_main_menu(context.application.bot_data.get("enable_gold_price_report", True)),
         )
 
@@ -512,15 +523,18 @@ def build_telegram_application(
     application = ApplicationBuilder().token(token).build()
     application.bot_data["allowed_chat_id"] = allowed_chat_id
     application.bot_data["enable_gold_price_report"] = enable_gold_price_report
+    ifvg_mode = os.getenv("BOTKEEP_IFVG_ENGINE", "false").lower() == "true"
     commands = [
         ("start", start), ("menu", menu), ("status", status),
         ("demo", demo), ("open", open_positions), ("panel", demo_panel),
         ("history", trade_history), ("stats", stats), ("help", help_command),
-        ("radar", radar_watchlist), ("market", market_context_command),
-        ("news", crypto_news_command),
         ("add", add_symbol), ("remove", remove_symbol), ("symbols", list_symbols),
-        ("strategy", strategy_settings),
     ]
+    if not ifvg_mode:
+        commands.extend([
+            ("radar", radar_watchlist), ("market", market_context_command),
+            ("news", crypto_news_command), ("strategy", strategy_settings),
+        ])
     if enable_gold_price_report:
         commands.append(("goldprice", gold_price))
     for command, callback in commands:
