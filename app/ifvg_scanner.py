@@ -53,6 +53,8 @@ class SymbolState:
     atr: float | None = None
     hidden: list[HiddenFVG] = field(default_factory=list)
     filtered_ifvg: int = 0
+    # Historical Pine trade state rebuilt at process start to prevent overlapping entries.
+    shadow_trade: tuple[int, float, float, float] | None = None
 
 
 def _candles_from_ohlcv(rows: list[list[float]]) -> list[Candle]:
@@ -179,7 +181,8 @@ class IFVGSniperScanner:
         )
 
     def _advance(self, symbol: str, candle: Candle, previous_close: float | None,
-                 allow_entry: bool) -> tuple[dict[str, float | str] | None, float | None]:
+                 allow_entry: bool, simulate_historical: bool = False
+                 ) -> tuple[dict[str, float | str] | None, float | None]:
         state = self._states.setdefault(symbol, SymbolState())
         tr = _true_range(candle, previous_close)
         state.true_ranges.append(tr)
@@ -256,19 +259,36 @@ class IFVGSniperScanner:
         history.append(candle)
         setattr(state, "_history", history[-3:])
 
-        if not allow_entry or found is None or atr is None or atr <= 0:
-            return None, atr
+        # Rebuild the Pine engine's one-active-trade state while warming history.
+        # An inversion found while another trade is active is consumed but blocked.
+        shadow_before = state.shadow_trade
+        signal_to_open = None
+        created_shadow = False
+        if found is not None and shadow_before is None and atr is not None and atr > 0:
+            direction = 1 if found["side"] == "BUY" else -1
+            entry = float(found["entry"])
+            risk = atr * SL_ATR_MULTIPLIER
+            stop = entry - direction * risk
+            target = entry + direction * risk * FINAL_RR
+            if all(math.isfinite(value) and value > 0 for value in (entry, stop, risk, target)):
+                if allow_entry:
+                    signal_to_open = dict(found)
+                    signal_to_open["stop"] = stop
+                    signal_to_open["risk"] = risk
+                elif simulate_historical:
+                    state.shadow_trade = (direction, entry, stop, target)
+                    created_shadow = True
 
-        # Pine uses the current candle's ATR for the visual stop calculation.
-        direction = 1.0 if found["side"] == "BUY" else -1.0
-        risk = atr * SL_ATR_MULTIPLIER
-        entry = float(found["entry"])
-        stop = entry - direction * risk
-        if not all(math.isfinite(value) and value > 0 for value in (entry, stop, risk)):
-            return None, atr
-        found["stop"] = stop
-        found["risk"] = risk
-        return found, atr
+        # Like the Pine source, a trade that reaches TP/SL on this candle remains
+        # active during this candle's IFVG check; its exit is processed afterward.
+        if shadow_before is not None:
+            direction, entry, stop, target = shadow_before
+            hit_sl = candle.low <= stop if direction == 1 else candle.high >= stop
+            hit_tp = candle.high >= target if direction == 1 else candle.low <= target
+            if hit_sl or hit_tp:  # Conservative SL-first priority, as in Pine.
+                state.shadow_trade = None
+
+        return signal_to_open, atr
 
     def _open_signal(self, symbol: str, signal: dict[str, float | str], candle: Candle) -> None:
         side = str(signal["side"])
@@ -357,17 +377,19 @@ class IFVGSniperScanner:
                 if not new_candles:
                     continue
 
-                # On first boot, rebuild hidden-FVG memory from history but only
-                # manage any pre-existing demo position on the latest bar. This
-                # avoids replaying old candles against already-updated TP/SL state.
+                # On first boot, rebuild FVG and active-trade memory from history,
+                # but only manage persisted demo positions on the newest closed bar.
                 for index, candle in enumerate(new_candles):
                     is_latest = index == len(new_candles) - 1
+                    open_before = runtime.account.positions_for_symbol(symbol, open_only=True)
+                    allow_entry = symbol in manual_symbols and is_latest and not open_before
+                    signal, _ = self._advance(
+                        symbol, candle, previous_close,
+                        allow_entry=allow_entry,
+                        simulate_historical=(rebuilding and not is_latest),
+                    )
                     if not rebuilding or is_latest:
                         self._manage_positions(symbol, candle)
-                    allow_entry = symbol in manual_symbols and is_latest
-                    signal, _ = self._advance(
-                        symbol, candle, previous_close, allow_entry=allow_entry
-                    )
                     if signal is not None:
                         self._open_signal(symbol, signal, candle)
                         signals += 1
