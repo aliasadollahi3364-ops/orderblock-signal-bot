@@ -206,13 +206,42 @@ class TrendIFVGUnifiedScanner:
         market_data: Any,
         timeframe: str = TIMEFRAME,
         notify: Callable[[str], None] | None = None,
+        notify_signal: Callable[[dict], None] | None = None,
     ):
         if timeframe != TIMEFRAME:
             raise ValueError("Botkeep unified engine is fixed to confirmed 15m candles.")
         self.market_data = market_data
         self.timeframe = timeframe
         self.notify = notify or (lambda _: None)
+        self.notify_signal = notify_signal
         self.states: dict[str, SymbolState] = {}
+
+    def _emit_signal(self, symbol: str, signal: dict, when: str, registered: bool) -> None:
+        direction = int(signal["direction"])
+        entry, stop = float(signal["entry"]), float(signal["stop"])
+        risk = abs(entry - stop)
+        if self.notify_signal:
+            self.notify_signal({
+                "symbol": symbol, "side": "BUY" if direction == 1 else "SELL",
+                "entry": entry, "stop": stop,
+                "tp1": entry + direction * risk,
+                "tp2": entry + direction * risk * 2,
+                "tp3": entry + direction * risk * 3,
+                "source": str(signal.get("source", "TT_IFVG")),
+                "timeframe": self.timeframe, "time": when,
+                "demo_registered": registered,
+            })
+        else:
+            self.notify(
+                f"🚨 سیگنال {signal.get('source', 'TT_IFVG')} "
+                f"{'BUY' if direction == 1 else 'SELL'} | {symbol} | ۱۵ دقیقه\\n"
+                f"ورود: {entry:g}\\nحد ضرر: {stop:g}\\n"
+                f"TP1: {entry + direction * risk:g}\\n"
+                f"TP2: {entry + direction * risk * 2:g}\\n"
+                f"TP3: {entry + direction * risk * 3:g}\\n"
+                + ("معامله دمو ثبت شد؛ معاملات واقعی خاموش" if registered
+                   else "معامله دمو ثبت نشد؛ معاملات واقعی خاموش")
+            )
 
     def _close_demo(self, symbol: str, tr: TradeState, price: float, when: str, kind: str):
         pos = runtime.account.get_open_position(symbol, "TT_IFVG_UNIFIED")
@@ -392,12 +421,9 @@ class TrendIFVGUnifiedScanner:
                 tp2_fraction=1.0 / 3.0,
             )
         except ValueError as exc:
-            self.notify(
-                f"⚠️ سیگنال {signal['source']} {side.value} | {symbol}\n"
-                f"ورود: {entry:g}\nSL: {stop:g}\n"
-                f"TP1: {entry + direction * risk:g}\nTP2: {entry + direction * risk * 2:g}\n"
-                f"TP3: {entry + direction * risk * 3:g}\nمعامله دمو ثبت نشد: {exc}"
-            )
+            failed_signal = dict(signal)
+            failed_signal["source"] = f"{signal.get('source', 'TT_IFVG')} | معامله دمو ثبت نشد: {exc}"
+            self._emit_signal(symbol, failed_signal, when, False)
             return False
         state = self.states[symbol]
         state.trade = TradeState(
@@ -407,12 +433,7 @@ class TrendIFVGUnifiedScanner:
         )
         runtime.signal_count += 1
         runtime.persist_demo_state()
-        self.notify(
-            f"🚨 سیگنال {signal['source']} {'BUY' if direction == 1 else 'SELL'} | {symbol} | ۱۵ دقیقه\n"
-            f"ورود: {entry:g}\nحد ضرر: {stop:g}\n"
-            f"TP1: {state.trade.tp1:g}\nTP2: {state.trade.tp2:g}\nTP3: {state.trade.tp3:g}\n"
-            "معامله دمو ثبت شد؛ معاملات واقعی خاموش"
-        )
+        self._emit_signal(symbol, signal, when, True)
         return True
 
     def _ifvg_step(
