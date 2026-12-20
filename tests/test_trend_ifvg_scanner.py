@@ -78,6 +78,58 @@ def test_ifvg_trade_direction_uses_line_position_vs_three_colour_baseline():
 
 
 
+
+def test_unified_open_scales_position_to_available_demo_margin(monkeypatch):
+    account = DemoAccount(
+        initial_balance=100.0, margin_per_trade=5.0, leverage=5.0, fee_rate=0.0005
+    )
+    # The 1% risk-sized BCH position would need more margin than is free.
+    account.balance = 2.0
+    monkeypatch.setattr(runtime, "account", account)
+    monkeypatch.setattr(runtime, "closed_trade_events", [])
+    monkeypatch.setattr(runtime, "persist_demo_state", lambda: None)
+    sent = []
+    scanner = TrendIFVGUnifiedScanner(market_data=object(), notify_signal=sent.append)
+
+    opened = scanner._open_demo(
+        "BCH/USDT:USDT",
+        {"direction": -1, "entry": 183.21, "stop": 185.13086, "source": "IFVG"},
+        "2026-12-20T21:45:00+00:00",
+    )
+
+    assert opened is True
+    position = account.get_open_position("BCH/USDT:USDT", "TT_IFVG_UNIFIED")
+    assert position is not None
+    assert position.margin_allocated <= account.balance + position.margin_allocated
+    assert account.margin_used <= account.balance
+    assert position.quantity_initial > 0
+    assert position.stop == pytest.approx(185.13086)
+    assert position.tp1 == pytest.approx(181.28914)
+    assert position.tp2 == pytest.approx(179.36828)
+    assert position.tp3 == pytest.approx(177.44742)
+    assert sent[-1]["demo_registered"] is True
+
+
+def test_unified_open_still_rejects_when_no_free_demo_margin(monkeypatch):
+    account = DemoAccount(initial_balance=100.0, leverage=5.0, fee_rate=0.0005)
+    account.balance = 0.0
+    monkeypatch.setattr(runtime, "account", account)
+    monkeypatch.setattr(runtime, "closed_trade_events", [])
+    monkeypatch.setattr(runtime, "persist_demo_state", lambda: None)
+    sent = []
+    scanner = TrendIFVGUnifiedScanner(market_data=object(), notify_signal=sent.append)
+
+    opened = scanner._open_demo(
+        "BCH/USDT:USDT",
+        {"direction": -1, "entry": 183.21, "stop": 185.13086, "source": "IFVG"},
+        "2026-12-20T21:45:00+00:00",
+    )
+
+    assert opened is False
+    assert account.get_open_position("BCH/USDT:USDT", "TT_IFVG_UNIFIED") is None
+    assert sent[-1]["demo_registered"] is False
+
+
 def test_unified_engine_closes_one_third_at_each_target_and_trails_stop(monkeypatch):
     account = DemoAccount(fee_rate=0)
     position = account.open_position(
