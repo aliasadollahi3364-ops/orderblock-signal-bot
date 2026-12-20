@@ -14,7 +14,7 @@ from app.api import app
 from app.charting import make_signal_chart
 from app.config import Settings
 from app.demo import DemoAccount
-from app.fx_rate import format_price, format_toman_price, format_usdt_price, rate_source_line
+from app.fx_rate import (format_price, format_toman_price, format_usdt_price, rate_source_line,\n                         format_signal_messages, usd_rate)
 from app.gold_market import NerkhAraClient, POLL_SECONDS, estimate_bubble_toman, format_toman
 from app.market_data import WeexMarketData
 from app.market_context import MarketContextState, fetch_crypto_news, fetch_dxy_snapshot
@@ -120,6 +120,25 @@ async def run_crypto_scanner(settings: Settings) -> None:
                 logger.exception("Crypto Telegram notification failed.")
         future.add_done_callback(report_error)
 
+    def notify_unified_signal(signal: dict) -> None:
+        if not telegram_enabled:
+            return
+        rate = usd_rate.get_rate()  # One fresh Nobitex quote for every price in this signal.
+        status = ("ثبت در حساب دمو انجام شد؛ معاملات واقعی خاموش"
+                  if signal.get("demo_registered") else
+                  "معامله دمو ثبت نشد؛ معاملات واقعی خاموش")
+        extra = (f"روش: {signal.get('source', 'TT_IFVG')} | تایم‌فریم: {signal.get('timeframe', '15m')}\\n"
+                 f"زمان: {signal.get('time', 'نامشخص')}\\n{status}")
+        usd_message, toman_message = format_signal_messages(
+            signal["symbol"], signal["side"], signal["entry"], signal["stop"],
+            signal["tp1"], signal["tp2"], signal["tp3"], rate, extra,
+        )
+        notify(usd_message)
+        if toman_message is not None:
+            notify(toman_message)
+        else:
+            notify("⚠️ نرخ معتبر USDT/IRT از نوبیتکس دریافت نشد؛ پیام تومانی این سیگنال ارسال نشد.")
+
     def market_context_summary() -> str:
         """A single Persian informational line, included only in signal notifications."""
         parts = []
@@ -168,6 +187,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
             market_data=market_data,
             timeframe=settings.timeframe_entry,
             notify=notify,
+            notify_signal=notify_unified_signal,
         )
         logger.info(
             "Unified Trend Targets + IFVG scanner started on %s; manual symbols only; demo-only.",
