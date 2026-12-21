@@ -459,7 +459,7 @@ class SmartManyIFVGScanner:
             self._emit_signal(symbol, failed_signal, when, False)
             return False
 
-        state = self.states[symbol]
+        state = self.states.setdefault(symbol, SymbolState())
         state.trade = TradeState(
             direction, entry, stop,
             entry + direction * risk * TP_R[0],
