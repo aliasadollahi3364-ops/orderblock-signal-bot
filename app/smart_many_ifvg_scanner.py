@@ -169,7 +169,7 @@ class SmartManyIFVGScanner:
         candle_range = max(candle.high - candle.low, 1e-12)
         body_ratio = abs(candle.close - candle.open) / candle_range
         range_atr_ratio = candle_range / atr
-        min_gap = MIN_GAP_TICKS * 0.0  # Pine default is zero ticks; exchange tick is not required.
+        min_gap = 0.0  # Pine default: minimum FVG size is zero ticks.
 
         if idx >= 2:
             old = history[idx - 2]
