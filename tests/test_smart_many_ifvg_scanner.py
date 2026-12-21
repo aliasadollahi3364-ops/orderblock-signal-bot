@@ -115,7 +115,7 @@ def test_open_scales_position_to_available_demo_margin(monkeypatch):
     )
     account.balance = 2.0
     account.positions["reserved-margin"] = SimpleNamespace(
-        closed=False, margin_allocated=1.9
+        symbol="RESERVED/USDT", closed=False, margin_allocated=1.9
     )
     monkeypatch.setattr(runtime, "account", account)
     monkeypatch.setattr(runtime, "closed_trade_events", [])
