@@ -165,8 +165,8 @@ async def run_crypto_scanner(settings: Settings) -> None:
             parts.append("شاخص دلار: داده در دسترس نیست")
         return "🗞 وضعیت خبر و بازار: " + " | ".join(parts or ["هنوز داده خبری دریافت نشده"]) + "؛ صرفاً اطلاع‌رسانی و بدون اثر بر سیگنال یا حد سود و ضرر."
 
-    if os.getenv("BOTKEEP_TT_IFVG_ENGINE", "false").lower() == "true":
-        from app.trend_ifvg_scanner import TrendIFVGUnifiedScanner
+    if os.getenv("BOTKEEP_SMART_MANY_IFVG_ENGINE", "false").lower() == "true":
+        from app.smart_many_ifvg_scanner import SmartManyIFVGScanner
 
         # Cancel obsolete unfilled OB/limit setups; preserve the demo balance,
         # open positions, trade history, selected symbols and Telegram settings.
@@ -175,7 +175,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
         for symbol in list(runtime.pending_limits.setups):
             cancelled.extend(runtime.pending_limits.cancel(
                 symbol, migration_time,
-                "استراتژی Botkeep به موتور یکپارچه Trend Targets + IFVG تغییر کرد؛ سفارش‌های لیمیت قدیمی لغو شدند",
+                "استراتژی Botkeep به Smart Many IFVG تغییر کرد؛ سفارش‌های لیمیت قدیمی لغو شدند",
             ))
         if cancelled:
             runtime.persist_pending_limits()
@@ -186,14 +186,14 @@ async def run_crypto_scanner(settings: Settings) -> None:
                     "معامله‌های باز و حساب دمو حفظ شدند؛ معاملات واقعی خاموش."
                 )
 
-        scanner = TrendIFVGUnifiedScanner(
+        scanner = SmartManyIFVGScanner(
             market_data=market_data,
             timeframe=settings.timeframe_entry,
             notify=notify,
             notify_signal=notify_unified_signal,
         )
         logger.info(
-            "Unified Trend Targets + IFVG scanner started on %s; manual symbols only; demo-only.",
+            "Smart Many IFVG scanner started on %s; manual symbols only; demo-only.",
             settings.timeframe_entry,
         )
         try:

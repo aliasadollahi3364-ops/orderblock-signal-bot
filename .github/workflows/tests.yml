@@ -1,8 +1,9 @@
 name: Python tests
+# Keep the Smart Many IFVG replacement branch covered by the same CI suite.
 
 on:
   push:
-    branches: [main, weex-manual-only, feature/plain-symbol-add, feature/smart-trendline-pullback-limit, feature/hokas-15m-botkeep-5m, feature/hokas-crypto-news-dxy]
+    branches: [main, weex-manual-only, feature/plain-symbol-add, feature/smart-trendline-pullback-limit, feature/hokas-15m-botkeep-5m, feature/hokas-crypto-news-dxy, replace-with-smart-many-ifvg]
   pull_request:
     branches: [main, weex-manual-only]
 
