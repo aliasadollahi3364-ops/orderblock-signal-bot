@@ -1,4 +1,5 @@
 name: Python tests
+# Keep the Smart Many IFVG replacement branch covered by the same CI suite.
 
 on:
   push:
