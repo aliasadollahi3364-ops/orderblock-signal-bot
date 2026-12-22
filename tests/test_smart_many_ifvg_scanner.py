@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from app.demo import DemoAccount
+from app.demo import DemoAccount, Side
 from app.runtime import runtime
 from app.strategy_pine_v6 import Candle
 from app.smart_many_ifvg_scanner import (
@@ -90,7 +90,7 @@ def test_range_state_tracks_breakout_confirmation_fields():
 def test_tp1_and_tp2_are_notifications_only_and_sl_is_not_moved(monkeypatch):
     account = DemoAccount(fee_rate=0)
     position = account.open_position(
-        "BTC/USDT", __import__("app.demo", fromlist=["Side"]).Side.LONG,
+        "BTC/USDT", Side.LONG,
         100.0, 90.0, risk_percent=1.0, risk_reward=1.5,
         method=METHOD, signal_sources=(METHOD,),
         tp1_fraction=0.01, tp2_fraction=0.01,
