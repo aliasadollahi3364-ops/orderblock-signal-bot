@@ -159,7 +159,7 @@ class SymbolState:
     last_signal_trend: int = 0
 
 
-class SmartManyIFVGScanner:
+class TrendTargetsSmartRangeScanner:
     """Compatibility class name retained for the Botkeep launcher only.
 
     Strategy contents are exclusively the uploaded Trend Targets PRO Smart
@@ -283,7 +283,7 @@ class SmartManyIFVGScanner:
         range_long = range_confirm_long and state.trend == 1 and bull_confirm and strong and volume_ok
         range_short = range_confirm_short and state.trend == -1 and bear_confirm and strong and volume_ok
         long_setup, short_setup = normal_long or range_long, normal_short or range_short
-        if long_setup and state.last_signal_trend != 1 and not self._has_open_trade_for_symbol(candle, state):
+        if allow_signal and long_setup and state.last_signal_trend != 1:
             state.last_signal_trend = 1
             entry = candle.close
             stop = candle.low - atr * SL_MULTIPLIER
@@ -293,7 +293,7 @@ class SmartManyIFVGScanner:
                     "tp2": entry+risk*TP_MULTIPLIERS[1],
                     "tp3": entry+risk*TP_MULTIPLIERS[2],
                     "source": "TREND TARGETS PRO"}
-        if short_setup and state.last_signal_trend != -1 and not self._has_open_trade_for_symbol(candle, state):
+        if allow_signal and short_setup and state.last_signal_trend != -1:
             state.last_signal_trend = -1
             entry = candle.close
             stop = candle.high + atr * SL_MULTIPLIER
@@ -447,7 +447,7 @@ class SmartManyIFVGScanner:
                 for idx in range(start_idx, len(state.bars)):
                     candle = state.bars[idx]
                     when = datetime.fromtimestamp((candle.timestamp+TF_MS)/1000, timezone.utc).isoformat()
-                    signal = self._step(state, candle, idx, indicators)
+                    open_position = runtime.account.get_open_position(symbol, METHOD)\n                    signal = self._step(state, candle, idx, indicators, allow_signal=(open_position is None))
                     self._manage_position(symbol, candle, when)
                     if signal and idx == len(state.bars)-1 and symbol in manual:
                         if runtime.account.get_open_position(symbol, METHOD) is None:
