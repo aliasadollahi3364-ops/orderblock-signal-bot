@@ -492,3 +492,18 @@ def test_stop_after_both_limit_fills_survives_restart_atomically(tmp_path):
 
 def test_tp3_after_both_limit_fills_survives_restart_atomically(tmp_path):
     _assert_two_filled_legs_exit_survives_restart(tmp_path, "TP3")
+
+
+
+def test_ifvg_telegram_filter_switches_are_persisted_and_restored(tmp_path):
+    store = SQLiteStore(str(tmp_path / "ifvg-filter-settings.sqlite3"))
+    defaults = {
+        "use_ifvg": True, "use_ob_retest": True, "use_ema": False,
+        "use_rsi": True, "use_adx": True, "near_ob": True,
+        "use_quality_filter": True,
+    }
+    assert store.load_ifvg_settings(defaults) == defaults
+    changed = {**defaults, "use_ema": True, "use_rsi": False, "near_ob": False}
+    store.save_ifvg_settings(changed)
+    restarted = SQLiteStore(str(tmp_path / "ifvg-filter-settings.sqlite3"))
+    assert restarted.load_ifvg_settings(defaults) == changed
