@@ -81,10 +81,9 @@ def test_fvg_inversion_requires_h1_order_block_and_filters():
 
 def test_open_demo_uses_three_pine_targets_and_staged_stop(monkeypatch):
     account=DemoAccount(initial_balance=1000,margin_per_trade=10,leverage=5,fee_rate=0)
-    monkeypatch_runtime=runtime.account
-    runtime.account=account
-    runtime.closed_trade_events=[]
-    runtime.persist_demo_state=lambda:None
+    monkeypatch.setattr(runtime,"account",account)
+    monkeypatch.setattr(runtime,"closed_trade_events",[])
+    monkeypatch.setattr(runtime,"persist_demo_state",lambda:None)
     notices=[]
     scanner=IFVGH1OBScanner(object(),notify=notices.append)
     signal={"direction":1,"entry":100.0,"stop":98.5,"tp1":101.5,
@@ -99,4 +98,3 @@ def test_open_demo_uses_three_pine_targets_and_staged_stop(monkeypatch):
     assert pos.tp2_done and pos.stop==pos.tp1
     scanner._manage("BTC/USDT",Candle(3,103.5,105,103.2,104.8,100),"2026-12-22T00:45:00+00:00")
     assert pos.closed and pos.tp3_done
-    runtime.account=monkeypatch_runtime
