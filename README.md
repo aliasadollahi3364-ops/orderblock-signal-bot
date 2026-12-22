@@ -66,7 +66,7 @@ The bot is intentionally limited to these strategy and market features:
 - Default demo balance: **100 USDT**.
 - Default margin per trade: **5 USDT**.
 - Default leverage: **5x**.
-- HOKAS retains its configured RSI-divergence context. Botkeep runs the uploaded TT PRO + IFVG Sniper logic with one shared per-symbol trade state.
+- HOKAS retains its independent configured strategy. Botkeep runs only the uploaded Trend Targets PRO Smart Range logic.
 - Botkeep does not run the previous RSI/Bollinger entry engine or the separate legacy OB/trendline scanner.
 
 ## Persistence
