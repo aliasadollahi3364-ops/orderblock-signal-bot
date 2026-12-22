@@ -114,9 +114,17 @@ class SQLiteStore:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS emitted_signals (
                     signal_id TEXT PRIMARY KEY,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    opened INTEGER NOT NULL DEFAULT 0
                 )
             """)
+            # Existing claims predate demo-open tracking. Treat them as already
+            # handled so a deployment cannot reopen old, completed signals.
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(emitted_signals)")}
+            if "opened" not in columns:
+                db.execute(
+                    "ALTER TABLE emitted_signals ADD COLUMN opened INTEGER NOT NULL DEFAULT 1"
+                )
 
     @staticmethod
     def _position_payload(position: DemoPosition) -> dict[str, Any]:
@@ -265,6 +273,21 @@ class SQLiteStore:
                 (signal_id, created_at),
             )
             return cursor.rowcount == 1
+
+    def signal_was_opened(self, signal_id: str) -> bool:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT opened FROM emitted_signals WHERE signal_id=?",
+                (signal_id,),
+            ).fetchone()
+            return bool(row["opened"]) if row is not None else False
+
+    def mark_signal_opened(self, signal_id: str) -> None:
+        with self._connect() as db:
+            db.execute(
+                "UPDATE emitted_signals SET opened=1 WHERE signal_id=?",
+                (signal_id,),
+            )
 
     def load_notification_outbox(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._connect() as db:
