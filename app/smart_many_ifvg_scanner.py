@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 import math
+import os
+import re
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -36,6 +38,15 @@ ATR_LENGTH, SL_MULTIPLIER = 14, 1.5
 TP_RR = (1.0, 2.0, 3.0)
 TP1_FRACTION, TP2_FRACTION = 0.33, 0.33
 MOVE_BE, MOVE_TP1 = True, True
+
+# New controls added in the user's updated Pine source.
+USE_IFVG = os.getenv("BOTKEEP_IFVG_USE_IFVG", "true").lower() == "true"
+USE_RETEST = os.getenv("BOTKEEP_IFVG_USE_OB_RETEST", "true").lower() == "true"
+USE_EMA = os.getenv("BOTKEEP_IFVG_USE_EMA", "false").lower() == "true"
+EMA_LENGTH = max(1, int(os.getenv("BOTKEEP_IFVG_EMA_LENGTH", "15")))
+EMA_TIMEFRAME = os.getenv("BOTKEEP_IFVG_EMA_TIMEFRAME", "15")
+TP1_FRACTION = min(0.98, max(0.01, float(os.getenv("BOTKEEP_IFVG_TP1_PERCENT", "33")) / 100))
+TP2_FRACTION = min(0.98, max(0.01, float(os.getenv("BOTKEEP_IFVG_TP2_PERCENT", "33")) / 100))
 
 
 def _rma(values: list[float], length: int) -> list[float]:
@@ -67,6 +78,50 @@ def _ema(values: list[float], length: int) -> list[float]:
             current = value if not math.isfinite(current) else alpha * value + (1-alpha) * current
             out[i] = current
     return out
+
+
+def _timeframe_ms(timeframe: str) -> int:
+    """Convert common TradingView timeframe strings to milliseconds."""
+    value = timeframe.strip().upper()
+    if value in {"D", "1D"}:
+        return 86_400_000
+    if value in {"W", "1W"}:
+        return 604_800_000
+    if value in {"M", "1M"}:
+        return 2_592_000_000
+    match = re.fullmatch(r"(\\d+)([SMHDW]?)", value)
+    if not match:
+        raise ValueError(f"Unsupported EMA timeframe: {timeframe}")
+    amount = int(match.group(1))
+    unit = match.group(2) or "M"
+    scale = {"S": 1_000, "M": 60_000, "H": 3_600_000,
+             "D": 86_400_000, "W": 604_800_000}[unit]
+    return amount * scale
+
+
+def _ema_filter_value(rows: list[list[float]], chart_timestamp: int,
+                      timeframe: str, length: int) -> float:
+    """Return EMA of the previous fully closed EMA-timeframe candle.
+
+    This mirrors request.security(..., ta.ema(close, length)[1],
+    lookahead=barmerge.lookahead_on) without using an unfinished candle.
+    """
+    interval = _timeframe_ms(timeframe)
+    bucket_start = (chart_timestamp // interval) * interval
+    completed = []
+    for row in rows:
+        if len(row) < 6:
+            continue
+        ts = int(row[0])
+        if ts + interval <= bucket_start:
+            close = float(row[4])
+            if math.isfinite(close) and close > 0:
+                completed.append((ts, close))
+    completed.sort()
+    if len(completed) < length:
+        return float("nan")
+    values = _ema([close for _, close in completed], length)
+    return values[-1] if values else float("nan")
 
 
 def _sma(values: list[float], length: int) -> list[float]:
@@ -174,6 +229,10 @@ class SymbolState:
     fvgs: list[FVG] = field(default_factory=list)
     ob: OBState = field(default_factory=OBState)
     processed_h1: int | None = None
+    bull_touched: bool = False
+    bear_touched: bool = False
+    last_bull_start: int | None = None
+    last_bear_start: int | None = None
 
 
 def _quality(mode: str):
@@ -250,7 +309,8 @@ class IFVGH1OBScanner:
 
     def _signal_on_bar(self, state: SymbolState, idx: int, ob: OBState,
                        allow_signal: bool, atrs: list[float],
-                       rsi_values: list[float], adx_values: list[float]) -> dict | None:
+                       rsi_values: list[float], adx_values: list[float],
+                       ema_value: float = float("nan")) -> dict | None:
         bars = state.bars
         candle = bars[idx]
         atr = atrs[idx]
@@ -260,6 +320,8 @@ class IFVGH1OBScanner:
         rsi_buy_ok = not USE_RSI or (math.isfinite(rsi_values[idx]) and rsi_values[idx] <= RSI_BUY_MAX)
         rsi_sell_ok = not USE_RSI or (math.isfinite(rsi_values[idx]) and rsi_values[idx] >= RSI_SELL_MIN)
         adx_ok = not USE_ADX or (math.isfinite(adx_values[idx]) and adx_values[idx] >= ADX_MINIMUM)
+        ema_buy_ok = not USE_EMA or (math.isfinite(ema_value) and candle.close > ema_value)
+        ema_sell_ok = not USE_EMA or (math.isfinite(ema_value) and candle.close < ema_value)
         bull_near = (ob.bull_top is not None and ob.bull_bot is not None
                      and candle.close >= ob.bull_bot-safe_atr*NEAR_DISTANCE
                      and candle.close <= ob.bull_top+safe_atr*NEAR_DISTANCE)
@@ -290,6 +352,7 @@ class IFVGH1OBScanner:
 
         min_gap, min_body, min_range, break_buffer = _quality(FILTER_MODE)
         buy_signal = sell_signal = False
+        buy_source = sell_source = ""
         for fvg in reversed(state.fvgs[:]):
             quality_ok = FILTER_MODE == "خاموش" or (
                 fvg.gap_atr >= min_gap and fvg.body_ratio >= min_body
@@ -299,11 +362,46 @@ class IFVGH1OBScanner:
             bearish_inversion = fvg.direction == 1 and candle.close < fvg.bottom-buffer
             if bullish_inversion or bearish_inversion:
                 if allow_signal and quality_ok and not buy_signal and not sell_signal:
-                    if bullish_inversion and bull_allowed and rsi_buy_ok and adx_ok:
+                    if USE_IFVG and bullish_inversion and bull_allowed and rsi_buy_ok and adx_ok and ema_buy_ok:
                         buy_signal = True
-                    if bearish_inversion and bear_allowed and rsi_sell_ok and adx_ok:
+                        buy_source = "IFVG + VALID H1 ORDER BLOCK"
+                    if USE_IFVG and bearish_inversion and bear_allowed and rsi_sell_ok and adx_ok and ema_sell_ok:
                         sell_signal = True
+                        sell_source = "IFVG + VALID H1 ORDER BLOCK"
                 state.fvgs.remove(fvg)
+
+        # H1 OB retest/rejection engine, matching the updated Pine source.
+        bull_start_changed = ob.bull_start is not None and ob.bull_start != state.last_bull_start
+        bear_start_changed = ob.bear_start is not None and ob.bear_start != state.last_bear_start
+        if bull_start_changed or ob.bull_top is None or ob.bull_bot is None or candle.close < ob.bull_bot:
+            state.bull_touched = False
+        if bear_start_changed or ob.bear_top is None or ob.bear_bot is None or candle.close > ob.bear_top:
+            state.bear_touched = False
+        state.last_bull_start = ob.bull_start
+        state.last_bear_start = ob.bear_start
+
+        if ob.bull_top is not None and ob.bull_bot is not None and candle.low <= ob.bull_top and candle.close >= ob.bull_bot:
+            state.bull_touched = True
+        if ob.bear_top is not None and ob.bear_bot is not None and candle.high >= ob.bear_bot and candle.close <= ob.bear_top:
+            state.bear_touched = True
+
+        bull_reject = (state.bull_touched and ob.bull_top is not None
+                       and candle.close > ob.bull_top and candle.close > candle.open)
+        bear_reject = (state.bear_touched and ob.bear_bot is not None
+                       and candle.close < ob.bear_bot and candle.close < candle.open)
+
+        ob_buy = bool(USE_RETEST and allow_signal and not (buy_signal or sell_signal)
+                      and bull_reject and rsi_buy_ok and adx_ok and ema_buy_ok)
+        ob_sell = bool(USE_RETEST and allow_signal and not (buy_signal or sell_signal)
+                       and bear_reject and rsi_sell_ok and adx_ok and ema_sell_ok)
+        if bull_reject:
+            state.bull_touched = False
+        if bear_reject:
+            state.bear_touched = False
+        if ob_buy:
+            buy_signal, buy_source = True, "H1 ORDER BLOCK RETEST"
+        if ob_sell:
+            sell_signal, sell_source = True, "H1 ORDER BLOCK RETEST"
 
         if not (buy_signal or sell_signal):
             return None
@@ -316,7 +414,7 @@ class IFVGH1OBScanner:
             "tp1": entry+direction*risk*TP_RR[0],
             "tp2": entry+direction*risk*TP_RR[1],
             "tp3": entry+direction*risk*TP_RR[2],
-            "source": "IFVG + VALID H1 ORDER BLOCK",
+            "source": buy_source if direction == 1 else sell_source,
         }
 
     def _manage(self, symbol: str, candle: Candle, when: str) -> None:
@@ -436,6 +534,12 @@ class IFVGH1OBScanner:
         for symbol in symbols:
             try:
                 rows = self.market_data.fetch_ohlcv(symbol, TIMEFRAME, 600)
+                ema_rows = []
+                if USE_EMA:
+                    try:
+                        ema_rows = self.market_data.fetch_ohlcv(symbol, EMA_TIMEFRAME, 500)
+                    except Exception:
+                        log.exception("EMA timeframe data unavailable for %s (%s)", symbol, EMA_TIMEFRAME)
                 now_ms = int(time.time()*1000)
                 candles = []
                 for row in rows:
@@ -477,7 +581,16 @@ class IFVGH1OBScanner:
                         idx == len(candles)-1 and symbol in manual
                         and runtime.account.get_open_position(symbol, METHOD) is None
                     )
-                    signal = self._signal_on_bar(state, idx, confirmed_ob, allow_signal, atrs, rsi_values, adx_values)
+                    ema_value = float("nan")
+                    if USE_EMA and idx == len(candles)-1 and ema_rows:
+                        try:
+                            ema_value = _ema_filter_value(ema_rows, candle.timestamp, EMA_TIMEFRAME, EMA_LENGTH)
+                        except (TypeError, ValueError, IndexError):
+                            log.exception("EMA calculation failed for %s", symbol)
+                    signal = self._signal_on_bar(
+                        state, idx, confirmed_ob, allow_signal, atrs, rsi_values, adx_values,
+                        ema_value=ema_value,
+                    )
                     when = datetime.fromtimestamp(
                         (candle.timestamp+TF_MS)/1000, timezone.utc).isoformat()
                     self._manage(symbol, candle, when)
