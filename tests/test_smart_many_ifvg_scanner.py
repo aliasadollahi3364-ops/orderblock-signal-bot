@@ -5,6 +5,7 @@ import pytest
 from app.demo import DemoAccount, Side
 from app.runtime import runtime
 from app.strategy_pine_v6 import Candle
+from app.storage import SQLiteStore
 from app.smart_many_ifvg_scanner import (
     FILTER_MODE, METHOD, TIMEFRAME, TP_RR, SL_MULTIPLIER,
     FVG, OBState, SymbolState, IFVGH1OBScanner, _atr, _confirmed_h1,
@@ -172,3 +173,36 @@ def test_ob_candle_confirmation_switches_can_be_disabled_independently(monkeypat
         state, len(history)-1, ob, True, atrs, rsi_values, adx_values
     )
     assert second is not None and second["direction"] == 1
+
+
+
+def test_same_signal_on_same_candle_is_not_opened_or_notified_twice(tmp_path, monkeypatch):
+    account = DemoAccount(initial_balance=1000, margin_per_trade=10, leverage=5, fee_rate=0)
+    monkeypatch.setattr(runtime, "account", account)
+    monkeypatch.setattr(runtime, "storage", SQLiteStore(str(tmp_path / "signals.db")))
+    monkeypatch.setattr(runtime, "seen_signal_ids", set())
+    monkeypatch.setattr(runtime, "persist_demo_state", lambda: None)
+    notices = []
+    scanner = IFVGH1OBScanner(object(), notify=notices.append)
+    signal = {
+        "direction": 1, "entry": 100.0, "stop": 98.5,
+        "tp1": 101.5, "tp2": 103.0, "tp3": 104.5,
+        "source": "IFVG + VALID H1 ORDER BLOCK",
+    }
+    when = "2026-12-22T12:15:00+00:00"
+
+    assert scanner._open("BTC/USDT", signal, when) is True
+    assert scanner._open("BTC/USDT", signal, when) is False
+    assert len(notices) == 1
+    assert len(account.open_positions) == 1
+
+
+def test_signal_claim_survives_storage_recreation(tmp_path):
+    database = str(tmp_path / "signals.db")
+    first = SQLiteStore(database)
+    signal_id = "stable-signal-id"
+    assert first.claim_signal_notification(signal_id, "2026-12-22T12:15:00+00:00") is True
+    assert first.claim_signal_notification(signal_id, "2026-12-22T12:15:00+00:00") is False
+
+    restarted = SQLiteStore(database)
+    assert restarted.claim_signal_notification(signal_id, "2026-12-22T12:15:00+00:00") is False
