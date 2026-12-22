@@ -455,6 +455,9 @@ class IFVGH1OBScanner:
 
                 # Rebuild from confirmed history so FVG age and H1 structure survive restarts.
                 state = SymbolState()
+                atrs = _atr(candles, ATR_LENGTH)
+                rsi_values = _rsi([x.close for x in candles], RSI_LENGTH)
+                _, _, adx_values = _dmi(candles, ADX_LENGTH)
                 h1 = _confirmed_h1(candles)
                 h1_atrs = _atr(h1, 14)
                 h1_state_after_close: list[OBState] = []
