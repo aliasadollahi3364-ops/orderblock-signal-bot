@@ -323,51 +323,58 @@ class IFVGH1OBScanner:
         }
 
     def _manage(self, symbol: str, candle: Candle, when: str) -> None:
-        pos = runtime.account.get_open_position(symbol, METHOD)
-        if pos is None or pos.closed or (pos.opened_at and when <= pos.opened_at):
+        position = runtime.account.get_open_position(symbol, METHOD)
+        if position is None or position.closed or (position.opened_at and when <= position.opened_at):
             return
-        long_side = pos.side is Side.LONG
-        stop_hit = candle.low <= pos.stop if long_side else candle.high >= pos.stop
+        long_side = position.side is Side.LONG
+        stop_hit = candle.low <= position.stop if long_side else candle.high >= position.stop
         if stop_hit:
-            price = pos.stop
-            runtime.account._close_fraction(pos, 1.0, price)
-            pos.closed = True
-            self._closed(pos, when, "SL", price)
-            self.notify(f"🛑 حد ضرر فعال شد | {symbol}\nخروج: {price:g}\nمعامله دمو؛ معاملات واقعی خاموش")
+            price = position.stop
+            runtime.account._close_fraction(position, 1.0, price)
+            position.closed = True
+            self._closed(position, when, "SL", price)
+            self.notify(f"🛑 حد ضرر فعال شد | {symbol}\\nخروج: {price:g}\\nمعامله دمو؛ معاملات واقعی خاموش")
             return
-        target_hit = lambda price: candle.high >= price if long_side else candle.low <= price
-        if not pos.tp1_done and target_hit(pos.tp1):
-            runtime.account._close_fraction(pos, TP1_FRACTION, pos.tp1)
-            pos.tp1_done = True
+
+        def reached(target: float) -> bool:
+            return candle.high >= target if long_side else candle.low <= target
+
+        # Pine keeps all three exit orders active. Process every target reached
+        # on this completed candle, while giving the currently active stop priority.
+        if not position.tp1_done and reached(position.tp1):
+            runtime.account._close_fraction(position, TP1_FRACTION, position.tp1)
+            position.tp1_done = True
             if MOVE_BE:
-                pos.stop = pos.entry
-            self.notify(f"🎯 TP1 فعال شد | {symbol}\nقیمت: {pos.tp1:g}\n۳۳٪ حجم بسته شد؛ استاپ: {pos.stop:g}")
-            moved_hit = candle.low <= pos.stop if long_side else candle.high >= pos.stop
-            if moved_hit:
-                runtime.account._close_fraction(pos, 1.0, pos.stop)
-                pos.closed = True
-                self._closed(pos, when, "BREAK_EVEN_STOP", pos.stop)
+                position.stop = position.entry
+            self.notify(f"🎯 TP1 فعال شد | {symbol}\\nقیمت: {position.tp1:g}\\n۳۳٪ حجم بسته شد؛ استاپ: {position.stop:g}")
+            moved_stop_hit = candle.low <= position.stop if long_side else candle.high >= position.stop
+            if moved_stop_hit:
+                runtime.account._close_fraction(position, 1.0, position.stop)
+                position.closed = True
+                self._closed(position, when, "BREAK_EVEN_STOP", position.stop)
                 runtime.persist_demo_state()
                 return
-        elif pos.tp1_done and not pos.tp2_done and target_hit(pos.tp2):
-            runtime.account._close_fraction(pos, TP2_FRACTION, pos.tp2)
-            pos.tp2_done = True
+
+        if position.tp1_done and not position.tp2_done and reached(position.tp2):
+            runtime.account._close_fraction(position, TP2_FRACTION, position.tp2)
+            position.tp2_done = True
             if MOVE_TP1:
-                pos.stop = pos.tp1
-            self.notify(f"🎯 TP2 فعال شد | {symbol}\nقیمت: {pos.tp2:g}\n۳۳٪ دیگر بسته شد؛ استاپ: {pos.stop:g}")
-            moved_hit = candle.low <= pos.stop if long_side else candle.high >= pos.stop
-            if moved_hit:
-                runtime.account._close_fraction(pos, 1.0, pos.stop)
-                pos.closed = True
-                self._closed(pos, when, "TP1_TRAILING_STOP", pos.stop)
+                position.stop = position.tp1
+            self.notify(f"🎯 TP2 فعال شد | {symbol}\\nقیمت: {position.tp2:g}\\n۳۳٪ دیگر بسته شد؛ استاپ: {position.stop:g}")
+            moved_stop_hit = candle.low <= position.stop if long_side else candle.high >= position.stop
+            if moved_stop_hit:
+                runtime.account._close_fraction(position, 1.0, position.stop)
+                position.closed = True
+                self._closed(position, when, "TP1_TRAILING_STOP", position.stop)
                 runtime.persist_demo_state()
                 return
-        elif pos.tp2_done and not pos.tp3_done and target_hit(pos.tp3):
-            runtime.account._close_fraction(pos, 1.0, pos.tp3)
-            pos.tp3_done = True
-            pos.closed = True
-            self._closed(pos, when, "TP3", pos.tp3)
-            self.notify(f"🏆 TP3 تکمیل شد | {symbol}\nقیمت خروج: {pos.tp3:g}\nباقی‌مانده بسته شد")
+
+        if position.tp2_done and not position.tp3_done and reached(position.tp3):
+            runtime.account._close_fraction(position, 1.0, position.tp3)
+            position.tp3_done = True
+            position.closed = True
+            self._closed(position, when, "TP3", position.tp3)
+            self.notify(f"🏆 TP3 تکمیل شد | {symbol}\\nقیمت خروج: {position.tp3:g}\\nباقی‌مانده بسته شد")
         runtime.persist_demo_state()
 
     def _closed(self, pos, when: str, exit_type: str, price: float):
