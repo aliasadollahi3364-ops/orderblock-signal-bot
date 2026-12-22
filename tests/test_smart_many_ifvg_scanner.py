@@ -8,7 +8,7 @@ from app.strategy_pine_v6 import Candle
 from app.smart_many_ifvg_scanner import (
     FILTER_MODE, METHOD, TIMEFRAME, TP_RR, SL_MULTIPLIER,
     FVG, OBState, SymbolState, IFVGH1OBScanner, _atr, _confirmed_h1,
-    _dmi, _quality, _rsi, _update_ob,
+    _dmi, _quality, _rsi, _update_ob, _ema_filter_value, _ccxt_timeframe,
 )
 
 
@@ -101,3 +101,46 @@ def test_open_demo_uses_three_pine_targets_and_staged_stop(monkeypatch):
     assert pos.tp2_done and pos.stop==pos.tp1
     scanner._manage("BTC/USDT",Candle(3,103.5,105,103.2,104.8,100),"2026-12-22T00:45:00+00:00")
     assert pos.closed and pos.tp3_done
+
+
+
+def test_ema_uses_previous_completed_candle_and_pine_timeframes():
+    rows = [
+        [0, 10, 11, 9, 10, 100],
+        [900_000, 20, 21, 19, 20, 100],
+        [1_800_000, 30, 31, 29, 30, 100],
+    ]
+    assert _ema_filter_value(rows, 900_000, "15", 1) == 10
+    assert _ema_filter_value(rows, 1_800_000, "15", 1) == 20
+    assert _ccxt_timeframe("15") == "15m"
+    assert _ccxt_timeframe("60") == "1h"
+    assert _ccxt_timeframe("D") == "1d"
+
+
+def test_h1_order_block_retest_generates_buy_after_touch_and_rejection():
+    scanner = IFVGH1OBScanner(object())
+    history = [
+        Candle(i * 900_000, 100.0, 103.0, 97.0, 100.5, 1000)
+        for i in range(30)
+    ]
+    history[-2] = Candle(history[-2].timestamp, 101.0, 103.0, 100.5, 101.5, 1000)
+    history[-1] = Candle(history[-1].timestamp, 102.0, 104.0, 101.0, 103.0, 1000)
+    state = SymbolState(bars=history)
+    ob = OBState(bull_top=102.0, bull_bot=100.0, bull_start=12345, bull_age=2)
+    atrs = [1.0] * len(history)
+    rsi_values = [50.0] * len(history)
+    adx_values = [30.0] * len(history)
+
+    first = scanner._signal_on_bar(
+        state, len(history)-2, ob, False, atrs, rsi_values, adx_values
+    )
+    assert first is None
+    assert state.bull_touched
+
+    second = scanner._signal_on_bar(
+        state, len(history)-1, ob, True, atrs, rsi_values, adx_values
+    )
+    assert second is not None
+    assert second["direction"] == 1
+    assert second["source"] == "H1 ORDER BLOCK RETEST"
+    assert not state.bull_touched
