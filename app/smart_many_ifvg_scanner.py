@@ -40,16 +40,21 @@ MOVE_BE, MOVE_TP1 = True, True
 
 def _rma(values: list[float], length: int) -> list[float]:
     out = [float("nan")] * len(values)
-    if len(values) < length:
+    if length <= 0:
         return out
-    seed = values[:length]
-    if not all(math.isfinite(v) for v in seed):
+    start = None
+    for i in range(length-1, len(values)):
+        window = values[i-length+1:i+1]
+        if all(math.isfinite(v) for v in window):
+            start = i-length+1
+            current = sum(window)/length
+            out[i] = current
+            break
+    if start is None:
         return out
-    current = sum(seed) / length
-    out[length - 1] = current
-    for i in range(length, len(values)):
+    for i in range(start+length, len(values)):
         if math.isfinite(values[i]):
-            current = (current * (length - 1) + values[i]) / length
+            current = (current*(length-1)+values[i])/length
             out[i] = current
     return out
 
@@ -86,7 +91,7 @@ def _atr(bars: list[Candle], length: int) -> list[float]:
 
 
 def _rsi(closes: list[float], length: int) -> list[float]:
-    gains, losses = [0.0], [0.0]
+    gains, losses = [float("nan")], [float("nan")]
     for i in range(1, len(closes)):
         change = closes[i] - closes[i-1]
         gains.append(max(change, 0.0))
@@ -198,8 +203,6 @@ def _update_ob(state: OBState, h1: list[Candle], atrs: list[float], idx: int) ->
     state.bull_age += 1
     state.bear_age += 1
     atr = atrs[idx]
-    if not math.isfinite(atr):
-        return
     body = abs(c.close-c.open)
     strong_bull = c.close > c.open and body >= atr*OB_MIN_DISPLACEMENT
     strong_bear = c.close < c.open and body >= atr*OB_MIN_DISPLACEMENT
