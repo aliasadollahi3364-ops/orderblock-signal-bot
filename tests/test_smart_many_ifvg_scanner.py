@@ -75,7 +75,10 @@ def test_fvg_inversion_requires_h1_order_block_and_filters():
     history[-1]=Candle(history[-1].timestamp,100,103,99,102,1000)
     state.bars=history
     no_ob=OBState()
-    atrs=_atr(history,14)\n    rsi_values=_rsi([x.close for x in history],14)\n    _,_,adx_values=_dmi(history,14)\n    signal=scanner._signal_on_bar(state,len(history)-1,no_ob,True,atrs,rsi_values,adx_values)
+    atrs=_atr(history,14)
+    rsi_values=_rsi([x.close for x in history],14)
+    _,_,adx_values=_dmi(history,14)
+    signal=scanner._signal_on_bar(state,len(history)-1,no_ob,True,atrs,rsi_values,adx_values)
     assert signal is None
 
 
