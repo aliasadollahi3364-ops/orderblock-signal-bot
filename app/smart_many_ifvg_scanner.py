@@ -443,7 +443,8 @@ class TrendTargetsSmartRangeScanner:
                 for idx in range(start_idx, len(state.bars)):
                     candle = state.bars[idx]
                     when = datetime.fromtimestamp((candle.timestamp+TF_MS)/1000, timezone.utc).isoformat()
-                    open_position = runtime.account.get_open_position(symbol, METHOD)\n                    signal = self._step(state, candle, idx, indicators, allow_signal=(open_position is None))
+                    open_position = runtime.account.get_open_position(symbol, METHOD)
+                    signal = self._step(state, candle, idx, indicators, allow_signal=(open_position is None))
                     self._manage_position(symbol, candle, when)
                     if signal and idx == len(state.bars)-1 and symbol in manual:
                         if runtime.account.get_open_position(symbol, METHOD) is None:
