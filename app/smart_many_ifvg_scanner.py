@@ -89,7 +89,7 @@ def _timeframe_ms(timeframe: str) -> int:
         return 604_800_000
     if value in {"M", "1M"}:
         return 2_592_000_000
-    match = re.fullmatch(r"(\\d+)([SMHDW]?)", value)
+    match = re.fullmatch(r"(\d+)([SMHDW]?)", value)
     if not match:
         raise ValueError(f"Unsupported EMA timeframe: {timeframe}")
     amount = int(match.group(1))
