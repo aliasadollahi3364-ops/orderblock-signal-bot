@@ -209,7 +209,7 @@ class TrendTargetsSmartRangeScanner:
         }
 
     def _step(self, state: SymbolState, candle: Candle, idx: int,
-              ind: dict[str, list[float]]) -> dict | None:
+              ind: dict[str, list[float]], allow_signal: bool = True) -> dict | None:
         bars = state.bars
         baseline = ind["baseline"]
         if idx > 0 and _cross_up(baseline[idx-1], baseline[idx],
@@ -304,10 +304,6 @@ class TrendTargetsSmartRangeScanner:
                     "tp3": entry-risk*TP_MULTIPLIERS[2],
                     "source": "TREND TARGETS PRO"}
         return None
-
-    def _has_open_trade_for_symbol(self, candle: Candle, state: SymbolState) -> bool:
-        # The caller checks the persisted ledger; this hook keeps _step deterministic.
-        return False
 
     def _emit_signal(self, symbol: str, signal: dict, when: str, registered: bool) -> None:
         payload = {
