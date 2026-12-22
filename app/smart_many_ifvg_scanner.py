@@ -336,19 +336,27 @@ class IFVGH1OBScanner:
         if not math.isfinite(atr) or atr <= 0:
             return None
         safe_atr = max(atr, 1e-12)
-        rsi_buy_ok = not USE_RSI or (math.isfinite(rsi_values[idx]) and rsi_values[idx] <= RSI_BUY_MAX)
-        rsi_sell_ok = not USE_RSI or (math.isfinite(rsi_values[idx]) and rsi_values[idx] >= RSI_SELL_MIN)
-        adx_ok = not USE_ADX or (math.isfinite(adx_values[idx]) and adx_values[idx] >= ADX_MINIMUM)
-        ema_buy_ok = not USE_EMA or (math.isfinite(ema_value) and candle.close > ema_value)
-        ema_sell_ok = not USE_EMA or (math.isfinite(ema_value) and candle.close < ema_value)
+        switches = runtime.ifvg_settings
+        use_rsi = switches.get("use_rsi", USE_RSI)
+        use_adx = switches.get("use_adx", USE_ADX)
+        use_ema = switches.get("use_ema", USE_EMA)
+        use_near_ob = switches.get("near_ob", NEAR_OB)
+        use_ifvg = switches.get("use_ifvg", USE_IFVG)
+        use_retest = switches.get("use_ob_retest", USE_RETEST)
+        use_quality = switches.get("use_quality_filter", True)
+        rsi_buy_ok = not use_rsi or (math.isfinite(rsi_values[idx]) and rsi_values[idx] <= RSI_BUY_MAX)
+        rsi_sell_ok = not use_rsi or (math.isfinite(rsi_values[idx]) and rsi_values[idx] >= RSI_SELL_MIN)
+        adx_ok = not use_adx or (math.isfinite(adx_values[idx]) and adx_values[idx] >= ADX_MINIMUM)
+        ema_buy_ok = not use_ema or (math.isfinite(ema_value) and candle.close > ema_value)
+        ema_sell_ok = not use_ema or (math.isfinite(ema_value) and candle.close < ema_value)
         bull_near = (ob.bull_top is not None and ob.bull_bot is not None
                      and candle.close >= ob.bull_bot-safe_atr*NEAR_DISTANCE
                      and candle.close <= ob.bull_top+safe_atr*NEAR_DISTANCE)
         bear_near = (ob.bear_top is not None and ob.bear_bot is not None
                      and candle.close <= ob.bear_top+safe_atr*NEAR_DISTANCE
                      and candle.close >= ob.bear_bot-safe_atr*NEAR_DISTANCE)
-        bull_allowed = not NEAR_OB or bull_near
-        bear_allowed = not NEAR_OB or bear_near
+        bull_allowed = not use_near_ob or bull_near
+        bear_allowed = not use_near_ob or bear_near
 
         for fvg in state.fvgs:
             fvg.age += 1
@@ -373,7 +381,7 @@ class IFVGH1OBScanner:
         buy_signal = sell_signal = False
         buy_source = sell_source = ""
         for fvg in reversed(state.fvgs[:]):
-            quality_ok = FILTER_MODE == "خاموش" or (
+            quality_ok = (not use_quality or FILTER_MODE == "خاموش") or (
                 fvg.gap_atr >= min_gap and fvg.body_ratio >= min_body
                 and fvg.range_atr >= min_range)
             buffer = safe_atr*break_buffer
@@ -381,10 +389,10 @@ class IFVGH1OBScanner:
             bearish_inversion = fvg.direction == 1 and candle.close < fvg.bottom-buffer
             if bullish_inversion or bearish_inversion:
                 if allow_signal and quality_ok and not buy_signal and not sell_signal:
-                    if USE_IFVG and bullish_inversion and bull_allowed and rsi_buy_ok and adx_ok and ema_buy_ok:
+                    if use_ifvg and bullish_inversion and bull_allowed and rsi_buy_ok and adx_ok and ema_buy_ok:
                         buy_signal = True
                         buy_source = "IFVG + VALID H1 ORDER BLOCK"
-                    if USE_IFVG and bearish_inversion and bear_allowed and rsi_sell_ok and adx_ok and ema_sell_ok:
+                    if use_ifvg and bearish_inversion and bear_allowed and rsi_sell_ok and adx_ok and ema_sell_ok:
                         sell_signal = True
                         sell_source = "IFVG + VALID H1 ORDER BLOCK"
                 state.fvgs.remove(fvg)
@@ -409,9 +417,9 @@ class IFVGH1OBScanner:
         bear_reject = (state.bear_touched and ob.bear_bot is not None
                        and candle.close < ob.bear_bot and candle.close < candle.open)
 
-        ob_buy = bool(USE_RETEST and allow_signal and not (buy_signal or sell_signal)
+        ob_buy = bool(use_retest and allow_signal and not (buy_signal or sell_signal)
                       and bull_reject and rsi_buy_ok and adx_ok and ema_buy_ok)
-        ob_sell = bool(USE_RETEST and allow_signal and not (buy_signal or sell_signal)
+        ob_sell = bool(use_retest and allow_signal and not (buy_signal or sell_signal)
                        and bear_reject and rsi_sell_ok and adx_ok and ema_sell_ok)
         if bull_reject:
             state.bull_touched = False
@@ -554,7 +562,7 @@ class IFVGH1OBScanner:
             try:
                 rows = self.market_data.fetch_ohlcv(symbol, TIMEFRAME, 600)
                 ema_rows = []
-                if USE_EMA:
+                if runtime.ifvg_settings.get("use_ema", USE_EMA):
                     try:
                         ema_rows = self.market_data.fetch_ohlcv(symbol, _ccxt_timeframe(EMA_TIMEFRAME), 500)
                     except Exception:
@@ -601,7 +609,7 @@ class IFVGH1OBScanner:
                         and runtime.account.get_open_position(symbol, METHOD) is None
                     )
                     ema_value = float("nan")
-                    if USE_EMA and idx == len(candles)-1 and ema_rows:
+                    if runtime.ifvg_settings.get("use_ema", USE_EMA) and idx == len(candles)-1 and ema_rows:
                         try:
                             ema_value = _ema_filter_value(ema_rows, candle.timestamp, EMA_TIMEFRAME, EMA_LENGTH)
                         except (TypeError, ValueError, IndexError):
