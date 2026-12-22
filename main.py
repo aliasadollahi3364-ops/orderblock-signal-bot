@@ -165,8 +165,8 @@ async def run_crypto_scanner(settings: Settings) -> None:
             parts.append("شاخص دلار: داده در دسترس نیست")
         return "🗞 وضعیت خبر و بازار: " + " | ".join(parts or ["هنوز داده خبری دریافت نشده"]) + "؛ صرفاً اطلاع‌رسانی و بدون اثر بر سیگنال یا حد سود و ضرر."
 
-    if os.getenv("BOTKEEP_SMART_MANY_IFVG_ENGINE", "false").lower() == "true":
-        from app.smart_many_ifvg_scanner import SmartManyIFVGScanner
+    if os.getenv("BOTKEEP_TREND_TARGETS_ENGINE", "false").lower() == "true":
+        from app.smart_many_ifvg_scanner import TrendTargetsSmartRangeScanner
 
         # Cancel obsolete unfilled OB/limit setups; preserve the demo balance,
         # open positions, trade history, selected symbols and Telegram settings.
@@ -186,14 +186,14 @@ async def run_crypto_scanner(settings: Settings) -> None:
                     "معامله‌های باز و حساب دمو حفظ شدند؛ معاملات واقعی خاموش."
                 )
 
-        scanner = SmartManyIFVGScanner(
+        scanner = TrendTargetsSmartRangeScanner(
             market_data=market_data,
             timeframe=settings.timeframe_entry,
             notify=notify,
             notify_signal=notify_unified_signal,
         )
         logger.info(
-            "Smart Many IFVG scanner started on %s; manual symbols only; demo-only.",
+            "Trend Targets PRO Smart Range scanner started on %s; manual symbols only; demo-only.",
             settings.timeframe_entry,
         )
         try:
