@@ -592,6 +592,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 "/strategy - تنظیمات کلی استراتژی\n"
                 "/strategy نام_گزینه on|off|عدد - تغییر تنظیم\n"
             )
+            + ("/filters - پنل روشن/خاموش فیلترهای IFVG و اردربلاک H1\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
             + "/menu - منوی اصلی\n/help - راهنما",
             reply_markup=_main_menu(context.application.bot_data.get("enable_gold_price_report", True)),
         )
@@ -623,7 +624,6 @@ def build_telegram_application(
         commands.append(("goldprice", gold_price))
     for command, callback in commands:
         application.add_handler(CommandHandler(command, callback))
-    if ifvg_mode:
-        application.add_handler(CallbackQueryHandler(ifvg_filter_callback, pattern=r"^ifvg_filter:"))
+    application.add_handler(CallbackQueryHandler(ifvg_filter_callback, pattern=r"^ifvg_filter:"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, menu_router))
     return application
