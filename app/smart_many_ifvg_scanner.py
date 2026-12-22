@@ -552,14 +552,21 @@ class IFVGH1OBScanner:
         signal_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
         storage = runtime.storage
         if storage is not None and hasattr(storage, "claim_signal_notification"):
-            if not storage.claim_signal_notification(signal_id, when):
-                log.info("Duplicate signal suppressed: %s %s %s", symbol, signal.get("source"), when)
+            already_notified = not storage.claim_signal_notification(signal_id, when)
+            if storage.signal_was_opened(signal_id):
+                log.info("Already-opened signal suppressed: %s %s %s", symbol, signal.get("source"), when)
                 return False
         else:
-            if signal_id in runtime.seen_signal_ids:
-                log.info("Duplicate signal suppressed in memory: %s %s %s", symbol, signal.get("source"), when)
+            already_notified = signal_id in runtime.seen_signal_ids
+            if signal_id in runtime.opened_signal_ids:
                 return False
             runtime.seen_signal_ids.add(signal_id)
+
+        # A previous attempt may have emitted the signal alert but failed to
+        # reserve demo margin. Retry registration on later scans without
+        # sending the same alert again.
+        if runtime.account.get_open_position(symbol, METHOD) is not None:
+            return False
 
         direction = signal["direction"]
         side = Side.LONG if direction == 1 else Side.SHORT
@@ -579,11 +586,17 @@ class IFVGH1OBScanner:
         except ValueError as exc:
             signal = dict(signal)
             signal["registration_error"] = str(exc)
-            self._emit(symbol, signal, when, False)
+            if not already_notified:
+                self._emit(symbol, signal, when, False)
             return False
+        if storage is not None and hasattr(storage, "mark_signal_opened"):
+            storage.mark_signal_opened(signal_id)
+        else:
+            runtime.opened_signal_ids.add(signal_id)
         runtime.signal_count += 1
         runtime.persist_demo_state()
-        self._emit(symbol, signal, when, True)
+        if not already_notified:
+            self._emit(symbol, signal, when, True)
         return True
 
     def _emit(self, symbol: str, s: dict, when: str, registered: bool):
