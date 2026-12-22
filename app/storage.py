@@ -271,6 +271,34 @@ class SQLiteStore:
                 (delivered_at, event_id),
             )
 
+    def save_ifvg_settings(self, settings: dict[str, Any]) -> None:
+        """Persist Botkeep IFVG filter switches independently from legacy strategy settings."""
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO scanner_settings(key, value) VALUES ('ifvg_settings', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (json.dumps(settings, separators=(",", ":")),),
+            )
+
+    def load_ifvg_settings(self, defaults: dict[str, Any]) -> dict[str, Any]:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT value FROM scanner_settings WHERE key='ifvg_settings'"
+            ).fetchone()
+            if row is None:
+                return dict(defaults)
+            try:
+                saved = json.loads(row["value"])
+                if not isinstance(saved, dict):
+                    return dict(defaults)
+                # Ignore unknown keys and keep defaults for newly introduced controls.
+                return {**defaults, **{
+                    key: value for key, value in saved.items()
+                    if key in defaults and isinstance(value, bool)
+                }}
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return dict(defaults)
+
     def save_manual_symbols(self, symbols: list[str]) -> None:
         with self._connect() as db:
             db.execute(
