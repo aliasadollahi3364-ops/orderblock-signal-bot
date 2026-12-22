@@ -546,6 +546,8 @@ async def main() -> None:
         leverage=settings.demo_leverage,
     ))
     runtime.storage = store
+    runtime.ifvg_settings = store.load_ifvg_settings(runtime.ifvg_settings)
+    store.save_ifvg_settings(runtime.ifvg_settings)
     runtime.pending_limits = store.load_pending_setups()
     # Keep the user's manually selected symbols and the existing demo ledger.
     runtime.manual_symbols = store.load_manual_symbols()
