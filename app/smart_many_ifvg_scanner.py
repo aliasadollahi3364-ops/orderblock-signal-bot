@@ -477,7 +477,7 @@ class IFVGH1OBScanner:
                         idx == len(candles)-1 and symbol in manual
                         and runtime.account.get_open_position(symbol, METHOD) is None
                     )
-                    signal = self._signal_on_bar(state, idx, confirmed_ob, allow_signal)
+                    signal = self._signal_on_bar(\n                        state, idx, confirmed_ob, allow_signal, atrs, rsi_values, adx_values)
                     when = datetime.fromtimestamp(
                         (candle.timestamp+TF_MS)/1000, timezone.utc).isoformat()
                     self._manage(symbol, candle, when)
