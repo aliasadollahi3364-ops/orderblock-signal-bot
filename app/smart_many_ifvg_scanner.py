@@ -6,6 +6,7 @@ All orders are simulated in the demo ledger; no live order API is called.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import os
@@ -543,6 +544,23 @@ class IFVGH1OBScanner:
         runtime.persist_demo_state()
 
     def _open(self, symbol: str, signal: dict, when: str) -> bool:
+        # The same confirmed candle can be revisited on every scan and after a
+        # restart. Claim its stable identity before opening or notifying.
+        identity = "|".join((
+            METHOD, symbol, str(signal["direction"]), str(signal.get("source", "")), when,
+        ))
+        signal_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        storage = runtime.storage
+        if storage is not None and hasattr(storage, "claim_signal_notification"):
+            if not storage.claim_signal_notification(signal_id, when):
+                log.info("Duplicate signal suppressed: %s %s %s", symbol, signal.get("source"), when)
+                return False
+        else:
+            if signal_id in runtime.seen_signal_ids:
+                log.info("Duplicate signal suppressed in memory: %s %s %s", symbol, signal.get("source"), when)
+                return False
+            runtime.seen_signal_ids.add(signal_id)
+
         direction = signal["direction"]
         side = Side.LONG if direction == 1 else Side.SHORT
         entry, stop = signal["entry"], signal["stop"]
