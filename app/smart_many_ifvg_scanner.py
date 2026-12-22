@@ -469,7 +469,7 @@ class IFVGH1OBScanner:
                     signal=self._signal_on_bar(state,idx,h1,h1_states)
                     when=datetime.fromtimestamp((candle.timestamp+TF_MS)/1000,timezone.utc).isoformat()
                     self._manage(symbol,candle,when)
-                    if idx==len(bars)-1 and signal and symbol in manual and runtime.account.get_open_position(symbol,METHOD) is None:
+                    if idx==len(bars)-1 and signal and allow_signal:
                         if self._open(symbol,signal,when):
                             signals+=1
             except Exception:
