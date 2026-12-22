@@ -4,9 +4,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from dataclasses import replace
 
-from telegram import ReplyKeyboardMarkup, Update
-from telegram.ext import Application, ApplicationBuilder, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, Update
+from telegram.ext import Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 from app.runtime import runtime
 from app.fx_rate import format_price, rate_source_line
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 TEMP_MESSAGE_TTL_SECONDS = 120
 
 def _main_menu(enable_gold_price_report: bool = True) -> ReplyKeyboardMarkup:
-    ifvg_mode = os.getenv("BOTKEEP_IFVG_ENGINE", "false").lower() == "true"
+    ifvg_mode = os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true"
     rows = [
         ["/status", "/demo"],
         ["/open", "/stats"],
@@ -28,7 +29,9 @@ def _main_menu(enable_gold_price_report: bool = True) -> ReplyKeyboardMarkup:
         rows.extend([["/radar"], ["/market", "/news"]])
     if enable_gold_price_report:
         rows.append(["🥇 نرخ لحظه‌ای طلا"])
-    if not ifvg_mode:
+    if ifvg_mode:
+        rows.append(["⚙️ فیلترهای سیگنال"])
+    else:
         rows.append(["⚙️ تنظیمات کلی استراتژی"])
     rows.append(["/help", "/menu"])
     return ReplyKeyboardMarkup(
@@ -88,7 +91,9 @@ async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if not await _authorized(update, context):
         return
     text = (update.effective_message.text or "").strip()
-    if text == "⚙️ تنظیمات کلی استراتژی":
+    if text == "⚙️ فیلترهای سیگنال":
+        await filters_panel(update, context)
+    elif text == "⚙️ تنظیمات کلی استراتژی":
         if os.getenv("BOTKEEP_IFVG_ENGINE", "false").lower() == "true":
             await _reply_temporary(
                 update, context,
@@ -458,6 +463,79 @@ async def strategy_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         await _reply_temporary(update, context, f"تنظیم انجام نشد: {exc}")
 
 
+IFVG_FILTER_LABELS = {
+    "use_ifvg": "موتور سیگنال IFVG",
+    "use_ob_retest": "سیگنال برگشت از اردربلاک H1",
+    "use_ema": "فیلتر EMA",
+    "use_rsi": "فیلتر RSI",
+    "use_adx": "فیلتر ADX",
+    "near_ob": "الزام نزدیکی قیمت به اردربلاک",
+    "use_quality_filter": "فیلتر کیفیت IFVG",
+}
+
+
+def _ifvg_filter_keyboard() -> InlineKeyboardMarkup:
+    settings = runtime.ifvg_settings
+    rows = []
+    keys = list(IFVG_FILTER_LABELS)
+    for index in range(0, len(keys), 2):
+        row = []
+        for key in keys[index:index + 2]:
+            state = bool(settings.get(key, False))
+            row.append(InlineKeyboardButton(
+                f"{'🟢 روشن' if state else '🔴 خاموش'} | {IFVG_FILTER_LABELS[key]}",
+                callback_data=f"ifvg_filter:{key}",
+            ))
+        rows.append(row)
+    rows.append([InlineKeyboardButton("🔄 تازه‌سازی وضعیت", callback_data="ifvg_filter:refresh")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _ifvg_filter_text() -> str:
+    lines = [
+        "⚙️ پنل فیلترهای ربات Botkeep",
+        "برای تغییر هر گزینه روی دکمه آن بزن. تغییرات بلافاصله ذخیره می‌شوند و از کندل اسکن بعدی اعمال خواهند شد.",
+        "",
+    ]
+    for key, label in IFVG_FILTER_LABELS.items():
+        lines.append(f"{'🟢 روشن' if runtime.ifvg_settings.get(key, False) else '🔴 خاموش'} — {label}")
+    lines += [
+        "",
+        "EMA فقط وقتی روشن باشد دروازه ورود می‌شود؛ تنظیم دوره و تایم‌فریم EMA فعلاً از پیکربندی سرور خوانده می‌شود.",
+        "خاموش‌کردن IFVG یا برگشت OB فقط همان مسیر سیگنال را متوقف می‌کند.",
+    ]
+    return "\n".join(lines)
+
+
+async def filters_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _authorized(update, context):
+        return
+    await update.effective_message.reply_text(
+        _ifvg_filter_text(), reply_markup=_ifvg_filter_keyboard()
+    )
+
+
+async def ifvg_filter_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if query is None:
+        return
+    allowed_chat_id = context.application.bot_data.get("allowed_chat_id")
+    actual_chat_id = update.effective_chat.id if update.effective_chat else None
+    if not allowed_chat_id or str(actual_chat_id) != str(allowed_chat_id):
+        await query.answer("دسترسی مجاز نیست.", show_alert=True)
+        return
+    await query.answer()
+    data = (query.data or "").split(":", 1)
+    key = data[1] if len(data) > 1 else "refresh"
+    if key in IFVG_FILTER_LABELS:
+        runtime.ifvg_settings[key] = not bool(runtime.ifvg_settings.get(key, False))
+        if runtime.storage is not None:
+            runtime.storage.save_ifvg_settings(runtime.ifvg_settings)
+    await query.edit_message_text(
+        _ifvg_filter_text(), reply_markup=_ifvg_filter_keyboard()
+    )
+
+
 async def market_context_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _authorized(update, context):
         return
@@ -534,6 +612,8 @@ def build_telegram_application(
         ("history", trade_history), ("stats", stats), ("help", help_command),
         ("add", add_symbol), ("remove", remove_symbol), ("symbols", list_symbols),
     ]
+    if ifvg_mode:
+        commands.append(("filters", filters_panel))
     if not ifvg_mode:
         commands.extend([
             ("radar", radar_watchlist), ("market", market_context_command),
@@ -543,5 +623,7 @@ def build_telegram_application(
         commands.append(("goldprice", gold_price))
     for command, callback in commands:
         application.add_handler(CommandHandler(command, callback))
+    if ifvg_mode:
+        application.add_handler(CallbackQueryHandler(ifvg_filter_callback, pattern=r"^ifvg_filter:"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, menu_router))
     return application
