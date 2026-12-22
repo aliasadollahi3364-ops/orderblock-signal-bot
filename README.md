@@ -50,15 +50,16 @@ The bot is intentionally limited to these strategy and market features:
 - News sentiment labels are heuristic headline hints, not verified market-impact analysis. News and DXY are informational only: they do not alter entry rules, block signals, or change TP/SL logic.
 - Enabled by the HOKAS launcher only. Botkeep explicitly keeps both additions disabled. Settings: `ENABLE_CRYPTO_NEWS`, `ENABLE_DXY`, `NEWS_POLL_SECONDS`, `DXY_POLL_SECONDS`.
 
-## Botkeep unified strategy
+## Botkeep strategy: uploaded Trend Targets PRO Smart Range
 
-- Trend Targets: custom three-colour baseline, ADX/DMI, EMA50, volume and candle-quality filters, breakout setup and pullback confirmation.
-- Smart Range: detects the current chart timeframe's 8-bar range and requires a next-candle breakout confirmation.
-- IFVG: 120-structure hidden FVG memory, 60-bar expiry, Balanced quality thresholds, and direction chosen by the IFVG line's position relative to the three-colour baseline.
-- One shared active trade per symbol; Trend Targets has priority over IFVG when both signal on the same candle.
-- Trend SL = ATR(14) × 3.5; IFVG SL = ATR(14) × 2.0. TP1/TP2/TP3 = 1R/2R/3R.
-- TP1 and TP2 are milestone notifications only; SL remains fixed. SL closes the whole demo trade immediately; otherwise TP3 closes it. SL wins a same-candle SL/TP conflict.
-- The scanner accepts confirmed 15m candles only. Existing legacy Botkeep demo positions continue using their stored ledger exit rules until closed.
+Botkeep runs only the uploaded **Trend Targets PRO - Smart Range** Pine v6 strategy, ported to Python:
+- Three-colour baseline: Supertrend bands (factor 12, ATR 90), WMA 40, EMA 14.
+- Trend direction from baseline slope crossovers.
+- Strict confirmation: DMI/ADX(14), ADX above 23, EMA50, volume above SMA20 × 1.2, and 5-candle breakout.
+- Smart Range: current-timeframe 8-candle range, ATR14 width cap of 3.0 ATR, breakout followed by next-candle confirmation.
+- Entry at confirmed candle close. Stop: candle low/high ± ATR14 × 5.
+- Targets: TP1 = 0.5R, TP2 = 1R, TP3 = 1.5R. TP1/TP2 are milestone notifications; stop remains fixed; TP3 closes the demo position. SL wins same-candle conflicts.
+- Botkeep does not use the previous IFVG/FVG, Order Block, trendline, RSI or Bollinger entry engines.
 
 ## Safety and defaults
 
@@ -77,4 +78,4 @@ The internal demo ledger and scanner settings are stored in SQLite at `DATABASE_
 
 Install dependencies with `pip install -r requirements.txt`, copy `.env.example` to `.env`, and start with `python main.py`. Set Telegram credentials to enable Telegram polling. Never commit secrets.
 
-Automated tests and live WEEX candle-by-candle parity should be checked before relying on the bot.
+Automated tests and live WEEX candle-by-candle parity must be checked before relying on the bot.
