@@ -94,3 +94,25 @@ def test_botkeep_telegram_menu_and_commands_hide_gold_when_disabled():
         for row in _main_menu(False).keyboard
         for button in row
     )
+
+
+
+def test_ifvg_filter_panel_exposes_all_switches_and_callback_handler():
+    from app.telegram_bot import (
+        IFVG_FILTER_LABELS, _ifvg_filter_keyboard, build_telegram_application,
+    )
+    from telegram.ext import CallbackQueryHandler
+
+    keyboard = _ifvg_filter_keyboard()
+    button_data = {
+        button.callback_data
+        for row in keyboard.inline_keyboard
+        for button in row
+        if button.callback_data
+    }
+    expected = {f"ifvg_filter:{key}" for key in IFVG_FILTER_LABELS}
+    assert expected.issubset(button_data)
+
+    application = build_telegram_application("123456:TEST_TOKEN", "123456", enable_gold_price_report=False)
+    handlers = [handler for group in application.handlers.values() for handler in group]
+    assert any(isinstance(handler, CallbackQueryHandler) for handler in handlers)
