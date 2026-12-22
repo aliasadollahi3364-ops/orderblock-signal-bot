@@ -94,7 +94,7 @@ async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if text == "⚙️ فیلترهای سیگنال":
         await filters_panel(update, context)
     elif text == "⚙️ تنظیمات کلی استراتژی":
-        if os.getenv("BOTKEEP_IFVG_ENGINE", "false").lower() == "true":
+        if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true":
             await _reply_temporary(
                 update, context,
                 "موتور IFVG Sniper فعال است؛ فیلتر Balanced و حد ضرر ATR × 1.5 ثابت هستند.",
@@ -471,6 +471,8 @@ IFVG_FILTER_LABELS = {
     "use_adx": "فیلتر ADX",
     "near_ob": "الزام نزدیکی قیمت به اردربلاک",
     "use_quality_filter": "فیلتر کیفیت IFVG",
+    "use_engulf": "تأیید کندل پوشا (Engulfing) برای OB",
+    "use_pin": "تأیید پین‌بار برای OB",
 }
 
 
@@ -502,6 +504,8 @@ def _ifvg_filter_text() -> str:
     lines += [
         "",
         "EMA فقط وقتی روشن باشد دروازه ورود می‌شود؛ تنظیم دوره و تایم‌فریم EMA فعلاً از پیکربندی سرور خوانده می‌شود.",
+        "تأییدهای Engulfing و Pin Bar فقط روی سیگنال برگشت از OB H1 اثر دارند؛ اگر هر دو خاموش باشند، تأیید کندلی حذف می‌شود.",
+        "نسبت سایه به بدنه پین‌بار فعلاً از تنظیم سرور (پیش‌فرض ۲.۰) خوانده می‌شود.",
         "خاموش‌کردن IFVG یا برگشت OB فقط همان مسیر سیگنال را متوقف می‌کند.",
     ]
     return "\n".join(lines)
