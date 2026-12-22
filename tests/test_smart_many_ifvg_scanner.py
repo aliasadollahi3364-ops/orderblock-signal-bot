@@ -6,115 +6,97 @@ from app.demo import DemoAccount, Side
 from app.runtime import runtime
 from app.strategy_pine_v6 import Candle
 from app.smart_many_ifvg_scanner import (
-    ATR_PERIOD, METHOD, SL_MULTIPLIER, TF_MS, TIMEFRAME,
-    TP_MULTIPLIERS, RangeState, SymbolState, TrendTargetsSmartRangeScanner,
-    _atr, _dmi,
+    FILTER_MODE, METHOD, TIMEFRAME, TP_RR, SL_MULTIPLIER,
+    FVG, OBState, SymbolState, IFVGH1OBScanner, _atr, _confirmed_h1,
+    _dmi, _quality, _rsi, _update_ob,
 )
 
 
-def bars(count=280):
-    result = []
-    price = 100.0
+def candles(count=180, start=0, step=900_000):
+    out=[]
+    price=100.0
     for i in range(count):
-        # Deterministic rising candles with a mild cyclical component.
-        drift = 0.12 + (0.08 if i % 9 < 5 else -0.03)
-        open_price = price
-        close = price + drift
-        high = max(open_price, close) + 0.25
-        low = min(open_price, close) - 0.20
-        result.append(Candle(i * TF_MS, open_price, high, low, close, 1000 + (i % 7) * 100))
-        price = close
-    return result
+        delta=0.12 if i%3 else -0.04
+        op=price
+        cl=price+delta
+        out.append(Candle(start+i*step,op,max(op,cl)+0.25,min(op,cl)-0.2,cl,1000+i))
+        price=cl
+    return out
 
 
-def test_botkeep_engine_is_fixed_to_confirmed_15m():
-    scanner = TrendTargetsSmartRangeScanner(market_data=object(), timeframe="15m")
-    assert scanner.timeframe == TIMEFRAME == "15m"
+def test_scanner_is_fixed_to_confirmed_15m():
+    scanner=IFVGH1OBScanner(object(),timeframe="15m")
+    assert scanner.timeframe==TIMEFRAME=="15m"
     with pytest.raises(ValueError):
-        TrendTargetsSmartRangeScanner(market_data=object(), timeframe="5m")
+        IFVGH1OBScanner(object(),timeframe="5m")
 
 
-def test_uploaded_pine_defaults_are_used_without_legacy_ifvg_parameters():
-    assert METHOD == "TT_SMART_RANGE"
-    assert SL_MULTIPLIER == 5.0
-    assert TP_MULTIPLIERS == (0.5, 1.0, 1.5)
-    assert ATR_PERIOD == 14
+def test_uploaded_pine_defaults_are_preserved():
+    assert FILTER_MODE=="متعادل"
+    assert METHOD=="IFVG_H1_OB"
+    assert SL_MULTIPLIER==1.5
+    assert TP_RR==(1.0,2.0,3.0)
+    assert _quality("متعادل")== (0.25,0.50,0.60,0.05)
+    assert _quality("سخت‌گیرانه")== (0.40,0.60,0.85,0.10)
 
 
-def test_atr_and_dmi_warm_up_and_return_finite_values():
-    history = bars()
-    atr = _atr(history, 14)
-    plus, minus, adx = _dmi(history, 14)
-    assert math.isfinite(atr[-1]) and atr[-1] > 0
-    assert math.isfinite(plus[-1])
-    assert math.isfinite(minus[-1])
-    assert math.isfinite(adx[-1])
+def test_atr_rsi_and_dmi_produce_values():
+    history=candles()
+    assert math.isfinite(_atr(history,14)[-1])
+    assert math.isfinite(_rsi([x.close for x in history],14)[-1])
+    plus,minus,adx=_dmi(history,14)
+    assert math.isfinite(plus[-1]) and math.isfinite(minus[-1]) and math.isfinite(adx[-1])
 
 
-def test_indicator_bundle_matches_required_pine_series():
-    scanner = TrendTargetsSmartRangeScanner(market_data=object())
-    history = bars()
-    values = scanner._indicators(history)
-    assert set(values) == {
-        "baseline", "range_atr", "atr", "ema", "volume_avg",
-        "di_plus", "di_minus", "adx",
-    }
-    assert math.isfinite(values["baseline"][-1])
-    assert math.isfinite(values["adx"][-1])
+def test_only_complete_hourly_bars_are_aggregated():
+    history=candles(10)
+    hourly=_confirmed_h1(history)
+    assert len(hourly)==2
+    assert hourly[0].timestamp==0
+    assert hourly[0].volume==sum(x.volume for x in history[:4])
 
 
-def test_signal_targets_are_half_r_one_r_and_one_point_five_r():
-    scanner = TrendTargetsSmartRangeScanner(market_data=object())
-    candle = Candle(0, 100, 101, 99, 100, 100)
-    signal = {
-        "direction": 1, "entry": 100.0, "stop": 90.0,
-        "tp1": 105.0, "tp2": 110.0, "tp3": 115.0,
-        "source": "TREND TARGETS PRO",
-    }
-    sent = []
-    scanner.notify_signal = sent.append
-    scanner._emit_signal("BTC/USDT", signal, "2026-12-22T00:00:00+00:00", True)
-    assert sent[-1]["tp1"] == 105.0
-    assert sent[-1]["tp2"] == 110.0
-    assert sent[-1]["tp3"] == 115.0
-    assert sent[-1]["source"] == "TREND TARGETS PRO"
+def test_h1_order_block_invalidates_on_close_through_zone():
+    state=OBState(bull_top=105.0,bull_bot=100.0,bull_start=0,bull_age=2)
+    h1=candles(3,start=0,step=3_600_000)
+    h1[2]=Candle(7_200_000,99,101,98,99,100)
+    atr=[1.0,1.0,1.0]
+    _update_ob(state,h1,atr,2)
+    assert state.bull_top is None and state.bull_bot is None
 
 
-def test_range_state_tracks_breakout_confirmation_fields():
-    state = RangeState(active=True, top=105.0, bottom=95.0)
-    assert state.active is True
-    assert state.top == 105.0
-    assert state.bottom == 95.0
+def test_fvg_inversion_requires_h1_order_block_and_filters():
+    scanner=IFVGH1OBScanner(object())
+    state=SymbolState()
+    # A bearish FVG is inverted upward only when close exceeds its top.
+    state.fvgs=[FVG(top=101,bottom=100,direction=-1,age=0,
+                    gap_atr=0.5,body_ratio=0.7,range_atr=0.8)]
+    history=candles(30)
+    history[-1]=Candle(history[-1].timestamp,100,103,99,102,1000)
+    state.bars=history
+    no_ob=OBState()
+    signal=scanner._signal_on_bar(state,len(history)-1,no_ob,True)
+    assert signal is None
 
 
-def test_tp1_and_tp2_are_notifications_only_and_sl_is_not_moved(monkeypatch):
-    account = DemoAccount(fee_rate=0)
-    position = account.open_position(
-        "BTC/USDT", Side.LONG,
-        100.0, 90.0, risk_percent=1.0, risk_reward=1.5,
-        method=METHOD, signal_sources=(METHOD,),
-        tp1_fraction=0.01, tp2_fraction=0.01,
-    )
-    position.tp1, position.tp2, position.tp3 = 105.0, 110.0, 115.0
-    monkeypatch.setattr(runtime, "account", account)
-    monkeypatch.setattr(runtime, "closed_trade_events", [])
-    monkeypatch.setattr(runtime, "persist_demo_state", lambda: None)
-    notices = []
-    scanner = TrendTargetsSmartRangeScanner(market_data=object(), notify=notices.append)
+def test_open_demo_uses_three_pine_targets_and_staged_stop():
+    account=DemoAccount(initial_balance=1000,margin_per_trade=10,leverage=5,fee_rate=0)
+    monkeypatch_runtime=runtime.account
+    runtime.account=account
+    runtime.closed_trade_events=[]
+    runtime.persist_demo_state=lambda:None
+    notices=[]
+    scanner=IFVGH1OBScanner(object(),notify=notices.append)
+    signal={"direction":1,"entry":100.0,"stop":98.5,"tp1":101.5,
+            "tp2":103.0,"tp3":104.5,"source":"IFVG + VALID H1 ORDER BLOCK"}
+    assert scanner._open("BTC/USDT",signal,"2026-12-22T00:00:00+00:00")
+    pos=account.get_open_position("BTC/USDT",METHOD)
+    assert (pos.tp1,pos.tp2,pos.tp3)==(101.5,103.0,104.5)
 
-    scanner._manage_position("BTC/USDT", Candle(1, 100, 106, 99, 105, 100), "1")
-    assert position.tp1_done is True
-    assert position.stop == 90.0
-    assert position.quantity_remaining == pytest.approx(position.quantity_initial)
-
-    scanner._manage_position("BTC/USDT", Candle(2, 106, 111, 105, 110, 100), "2")
-    assert position.tp2_done is True
-    assert position.stop == 90.0
-    assert position.quantity_remaining == pytest.approx(position.quantity_initial)
-
-    scanner._manage_position("BTC/USDT", Candle(3, 111, 116, 110, 115, 100), "3")
-    assert position.closed is True
-    assert position.tp3_done is True
-    assert position.quantity_remaining == pytest.approx(0.0)
-    assert any("TP1" in x for x in notices)
-    assert any("TP2" in x for x in notices)
+    scanner._manage("BTC/USDT",Candle(1,100,102,99,101.8,100),"2026-12-22T00:15:00+00:00")
+    assert pos.tp1_done and pos.stop==pos.entry
+    scanner._manage("BTC/USDT",Candle(2,102,103.5,101.7,103.2,100),"2026-12-22T00:30:00+00:00")
+    assert pos.tp2_done and pos.stop==pos.tp1
+    scanner._manage("BTC/USDT",Candle(3,103.5,105,103.2,104.8,100),"2026-12-22T00:45:00+00:00")
+    assert pos.closed and pos.tp3_done
+    runtime.account=monkeypatch_runtime
