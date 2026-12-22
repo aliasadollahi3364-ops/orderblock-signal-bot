@@ -32,7 +32,7 @@ The bot is intentionally limited to these strategy and market features:
 ## Scanner and runtime support
 
 - The crypto entry timeframe is configurable as `5m` or `15m` through `TIMEFRAME_ENTRY`; unsupported values are rejected.
-- Dedicated launchers keep deployments separate: HOKAS uses `python deploy/hokas/main.py` (15m OB/trendline engine), while Botkeep uses `python deploy/botkeep/main.py` (15m unified Trend Targets + IFVG engine).
+- Dedicated launchers keep deployments separate: HOKAS uses `python deploy/hokas/main.py` (15m OB/trendline engine), while Botkeep uses `python deploy/botkeep/main.py` (15m IFVG Sniper + Valid H1 Order Block only).
 - HOKAS and Botkeep share application support code but select different strategy engines. Each hosting service retains its own SQLite database, manual symbols, demo account and history. Never copy one host's database into the other.
 
 - Only manually selected WEEX symbols are scanned; the manual symbol list is persisted.
@@ -50,16 +50,16 @@ The bot is intentionally limited to these strategy and market features:
 - News sentiment labels are heuristic headline hints, not verified market-impact analysis. News and DXY are informational only: they do not alter entry rules, block signals, or change TP/SL logic.
 - Enabled by the HOKAS launcher only. Botkeep explicitly keeps both additions disabled. Settings: `ENABLE_CRYPTO_NEWS`, `ENABLE_DXY`, `NEWS_POLL_SECONDS`, `DXY_POLL_SECONDS`.
 
-## Botkeep strategy: uploaded Trend Targets PRO Smart Range
+## Botkeep strategy: IFVG Sniper + Valid H1 Order Block
 
-Botkeep runs only the uploaded **Trend Targets PRO - Smart Range** Pine v6 strategy, ported to Python:
-- Three-colour baseline: Supertrend bands (factor 12, ATR 90), WMA 40, EMA 14.
-- Trend direction from baseline slope crossovers.
-- Strict confirmation: DMI/ADX(14), ADX above 23, EMA50, volume above SMA20 × 1.2, and 5-candle breakout.
-- Smart Range: current-timeframe 8-candle range, ATR14 width cap of 3.0 ATR, breakout followed by next-candle confirmation.
-- Entry at confirmed candle close. Stop: candle low/high ± ATR14 × 5.
-- Targets: TP1 = 0.5R, TP2 = 1R, TP3 = 1.5R. TP1/TP2 are milestone notifications; stop remains fixed; TP3 closes the demo position. SL wins same-candle conflicts.
-- Botkeep does not use the previous IFVG/FVG, Order Block, trendline, RSI or Bollinger entry engines.
+Botkeep runs only the Pine v6 strategy supplied by the user, ported to Python:
+- IFVG formation from three-candle FVGs, with bounded memory (120 zones) and 60-bar expiry.
+- Default balanced IFVG quality filter: gap/ATR 0.25, middle-candle body ratio 0.50, candle range/ATR 0.60, and inversion buffer 0.05 ATR.
+- Valid H1 order blocks: confirmed H1 swing pivots (strength 3), structure break with displacement of at least 0.8 H1 ATR, search for the last opposing H1 candle within 10 bars, invalidation on close through the zone, and 100-H1-bar maximum age.
+- Entry requires IFVG inversion near the matching H1 OB (0.50 current-timeframe ATR by default), RSI(14) within the directional limit, and ADX(14) at least 20.
+- Botkeep evaluates confirmed 15m candles only. H1 zone state comes from the last completed hour to avoid lookahead/repainting.
+- Stop: 1.5 × ATR(14). Targets: TP1 = 1R, TP2 = 2R, TP3 = 3R. Default exits are 33% / 33% / remaining 34%; after TP1 the stop moves to entry, and after TP2 it moves to TP1.
+- This Botkeep engine does not use the previous Trend Targets, Smart Range, RSI/Bollinger, separate legacy OB entry, or trendline entry strategies.
 
 ## Safety and defaults
 
