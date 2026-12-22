@@ -175,7 +175,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
         for symbol in list(runtime.pending_limits.setups):
             cancelled.extend(runtime.pending_limits.cancel(
                 symbol, migration_time,
-                "استراتژی Botkeep به Smart Many IFVG تغییر کرد؛ سفارش‌های لیمیت قدیمی لغو شدند",
+                "استراتژی Botkeep جایگزین شد؛ سفارش‌های لیمیت قدیمی لغو شدند",
             ))
         if cancelled:
             runtime.persist_pending_limits()
