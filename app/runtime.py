@@ -20,6 +20,7 @@ class BotRuntime:
     manual_symbols: list[str] = field(default_factory=list)
     signal_count: int = 0
     seen_signal_ids: set[str] = field(default_factory=set)
+    opened_signal_ids: set[str] = field(default_factory=set)
     closed_trade_events: list[dict[str, Any]] = field(default_factory=list)
     storage: Any = None
     market_symbol_resolver: Any = None
