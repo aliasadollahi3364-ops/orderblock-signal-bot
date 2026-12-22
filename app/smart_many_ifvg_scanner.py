@@ -99,6 +99,25 @@ def _timeframe_ms(timeframe: str) -> int:
     return amount * scale
 
 
+def _ccxt_timeframe(timeframe: str) -> str:
+    """Translate Pine timeframe inputs to common CCXT timeframe notation."""
+    value = timeframe.strip().upper()
+    if value in {"D", "1D"}:
+        return "1d"
+    if value in {"W", "1W"}:
+        return "1w"
+    if value in {"M", "1M"}:
+        return "1M"
+    match = re.fullmatch(r"(\d+)([SMHDW]?)", value)
+    if not match:
+        raise ValueError(f"Unsupported EMA timeframe: {timeframe}")
+    amount = int(match.group(1))
+    unit = match.group(2) or "M"
+    if unit == "M":
+        return f"{amount // 60}h" if amount >= 60 and amount % 60 == 0 else f"{amount}m"
+    return f"{amount}{unit.lower()}"
+
+
 def _ema_filter_value(rows: list[list[float]], chart_timestamp: int,
                       timeframe: str, length: int) -> float:
     """Return EMA of the previous fully closed EMA-timeframe candle.
@@ -537,7 +556,7 @@ class IFVGH1OBScanner:
                 ema_rows = []
                 if USE_EMA:
                     try:
-                        ema_rows = self.market_data.fetch_ohlcv(symbol, EMA_TIMEFRAME, 500)
+                        ema_rows = self.market_data.fetch_ohlcv(symbol, _ccxt_timeframe(EMA_TIMEFRAME), 500)
                     except Exception:
                         log.exception("EMA timeframe data unavailable for %s (%s)", symbol, EMA_TIMEFRAME)
                 now_ms = int(time.time()*1000)
