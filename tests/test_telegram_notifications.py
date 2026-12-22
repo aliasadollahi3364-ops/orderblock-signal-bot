@@ -111,6 +111,7 @@ def test_ifvg_filter_panel_exposes_all_switches_and_callback_handler():
         if button.callback_data
     }
     expected = {f"ifvg_filter:{key}" for key in IFVG_FILTER_LABELS}
+    assert {"use_engulf", "use_pin"}.issubset(IFVG_FILTER_LABELS)
     assert expected.issubset(button_data)
 
     application = build_telegram_application("123456:TEST_TOKEN", "123456", enable_gold_price_report=False)
