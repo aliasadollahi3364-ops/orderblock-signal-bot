@@ -1,4 +1,4 @@
-"""Botkeep launcher: uploaded Trend Targets PRO Smart Range on confirmed 15m candles."""
+"""Botkeep launcher: IFVG Sniper + Valid H1 Order Block on confirmed 15m candles."""
 from __future__ import annotations
 
 import asyncio
@@ -10,12 +10,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 # This deployment is intentionally isolated from HOKAS.
-# Force Botkeep to use only the uploaded Trend Targets PRO Smart Range strategy.
+# Force Botkeep to use only the supplied IFVG Sniper + Valid H1 Order Block strategy.
 os.environ["TIMEFRAME_ENTRY"] = "15m"
 os.environ["BOTKEEP_IFVG_ENGINE"] = "false"
 os.environ["BOTKEEP_TT_IFVG_ENGINE"] = "false"
 os.environ["BOTKEEP_SMART_MANY_IFVG_ENGINE"] = "false"
-os.environ["BOTKEEP_TREND_TARGETS_ENGINE"] = "true"
+os.environ["BOTKEEP_TREND_TARGETS_ENGINE"] = "false"\nos.environ["BOTKEEP_IFVG_H1_OB_ENGINE"] = "true"
 os.environ["BOTKEEP_RSI_ENGINE"] = "false"
 os.environ["ENABLE_GOLD_PRICE_REPORT"] = "false"
 # Keep HOKAS-only crypto news and DXY monitoring disabled here.
