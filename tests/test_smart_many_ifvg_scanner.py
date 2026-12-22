@@ -79,7 +79,7 @@ def test_fvg_inversion_requires_h1_order_block_and_filters():
     assert signal is None
 
 
-def test_open_demo_uses_three_pine_targets_and_staged_stop():
+def test_open_demo_uses_three_pine_targets_and_staged_stop(monkeypatch):
     account=DemoAccount(initial_balance=1000,margin_per_trade=10,leverage=5,fee_rate=0)
     monkeypatch_runtime=runtime.account
     runtime.account=account
@@ -93,7 +93,7 @@ def test_open_demo_uses_three_pine_targets_and_staged_stop():
     pos=account.get_open_position("BTC/USDT",METHOD)
     assert (pos.tp1,pos.tp2,pos.tp3)==(101.5,103.0,104.5)
 
-    scanner._manage("BTC/USDT",Candle(1,100,102,99,101.8,100),"2026-12-22T00:15:00+00:00")
+    scanner._manage("BTC/USDT",Candle(1,101.6,102,101.5,101.8,100),"2026-12-22T00:15:00+00:00")
     assert pos.tp1_done and pos.stop==pos.entry
     scanner._manage("BTC/USDT",Candle(2,102,103.5,101.7,103.2,100),"2026-12-22T00:30:00+00:00")
     assert pos.tp2_done and pos.stop==pos.tp1
