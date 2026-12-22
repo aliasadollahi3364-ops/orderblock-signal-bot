@@ -331,12 +331,17 @@ class IFVGH1OBScanner:
     def _signal_on_bar(self, state: SymbolState, idx: int, ob: OBState,
                        allow_signal: bool, atrs: list[float],
                        rsi_values: list[float], adx_values: list[float],
-                       ema_value: float = float("nan")) -> dict | None:
+                       ema_value: float = float("nan"),
+                       diagnostics: dict[str, int] | None = None) -> dict | None:
         bars = state.bars
         candle = bars[idx]
         atr = atrs[idx]
         if not math.isfinite(atr) or atr <= 0:
+            if diagnostics is not None and allow_signal:
+                diagnostics["atr_not_ready"] = diagnostics.get("atr_not_ready", 0) + 1
             return None
+        if diagnostics is not None and allow_signal:
+            diagnostics["atr_ready"] = diagnostics.get("atr_ready", 0) + 1
         safe_atr = max(atr, 1e-12)
         switches = runtime.ifvg_settings
         use_rsi = switches.get("use_rsi", USE_RSI)
@@ -392,6 +397,24 @@ class IFVGH1OBScanner:
             bullish_inversion = fvg.direction == -1 and candle.close > fvg.top+buffer
             bearish_inversion = fvg.direction == 1 and candle.close < fvg.bottom-buffer
             if bullish_inversion or bearish_inversion:
+                if diagnostics is not None and allow_signal:
+                    diagnostics["ifvg_inversions"] = diagnostics.get("ifvg_inversions", 0) + 1
+                    if not quality_ok:
+                        diagnostics["ifvg_quality_rejected"] = diagnostics.get("ifvg_quality_rejected", 0) + 1
+                    elif not use_ifvg:
+                        diagnostics["ifvg_engine_disabled"] = diagnostics.get("ifvg_engine_disabled", 0) + 1
+                    else:
+                        side_near = bull_allowed if bullish_inversion else bear_allowed
+                        side_rsi = rsi_buy_ok if bullish_inversion else rsi_sell_ok
+                        side_ema = ema_buy_ok if bullish_inversion else ema_sell_ok
+                        if not side_near:
+                            diagnostics["ifvg_distance_rejected"] = diagnostics.get("ifvg_distance_rejected", 0) + 1
+                        if not side_rsi:
+                            diagnostics["ifvg_rsi_rejected"] = diagnostics.get("ifvg_rsi_rejected", 0) + 1
+                        if not adx_ok:
+                            diagnostics["ifvg_adx_rejected"] = diagnostics.get("ifvg_adx_rejected", 0) + 1
+                        if not side_ema:
+                            diagnostics["ifvg_ema_rejected"] = diagnostics.get("ifvg_ema_rejected", 0) + 1
                 if allow_signal and quality_ok and not buy_signal and not sell_signal:
                     if use_ifvg and bullish_inversion and bull_allowed and rsi_buy_ok and adx_ok and ema_buy_ok:
                         buy_signal = True
@@ -451,6 +474,20 @@ class IFVGH1OBScanner:
                        and candle.close < ob.bear_bot and candle.close < candle.open
                        and bear_pattern)
 
+        if diagnostics is not None and allow_signal:
+            if ob.bull_top is not None or ob.bear_top is not None:
+                diagnostics["valid_h1_ob"] = diagnostics.get("valid_h1_ob", 0) + 1
+            if state.bull_touched or state.bear_touched:
+                diagnostics["ob_touched"] = diagnostics.get("ob_touched", 0) + 1
+            if (bull_reject or bear_reject) and (
+                not (rsi_buy_ok if bull_reject else rsi_sell_ok) or not adx_ok
+                or not (ema_buy_ok if bull_reject else ema_sell_ok)
+            ):
+                diagnostics["ob_filter_rejected"] = diagnostics.get("ob_filter_rejected", 0) + 1
+            if (state.bull_touched or state.bear_touched) and not (bull_pattern or bear_pattern):
+                diagnostics["ob_candle_pattern_rejected"] = diagnostics.get("ob_candle_pattern_rejected", 0) + 1
+            if (bull_reject or bear_reject) and use_retest:
+                diagnostics["ob_rejection_candidates"] = diagnostics.get("ob_rejection_candidates", 0) + 1
         ob_buy = bool(use_retest and allow_signal and not (buy_signal or sell_signal)
                       and bull_reject and rsi_buy_ok and adx_ok and ema_buy_ok)
         ob_sell = bool(use_retest and allow_signal and not (buy_signal or sell_signal)
@@ -622,6 +659,16 @@ class IFVGH1OBScanner:
         active_symbols = [p.symbol for p in runtime.account.open_positions if p.method == METHOD]
         symbols = list(dict.fromkeys(manual + active_symbols))
         signals = errors = 0
+        diagnostics: dict[str, int] = {
+            "symbols": len(symbols), "data_empty": 0, "candles_insufficient": 0,
+            "h1_insufficient": 0, "atr_ready": 0, "atr_not_ready": 0,
+            "valid_h1_ob": 0, "ifvg_inversions": 0, "ifvg_quality_rejected": 0,
+            "ifvg_engine_disabled": 0, "ifvg_distance_rejected": 0,
+            "ifvg_rsi_rejected": 0, "ifvg_adx_rejected": 0, "ifvg_ema_rejected": 0,
+            "ob_touched": 0, "ob_rejection_candidates": 0,
+            "ob_filter_rejected": 0, "ob_candle_pattern_rejected": 0,
+            "demo_open_attempts": 0, "demo_open_success": 0, "demo_open_rejected": 0,
+        }
         for symbol in symbols:
             try:
                 rows = self.market_data.fetch_ohlcv(symbol, TIMEFRAME, 600)
@@ -646,7 +693,10 @@ class IFVGH1OBScanner:
                     candles.append(Candle(ts,o,h,low,close,volume))
                 candles = sorted({x.timestamp:x for x in candles}.values(), key=lambda x:x.timestamp)
                 if not candles:
+                    diagnostics["data_empty"] += 1
                     continue
+                if len(candles) < 50:
+                    diagnostics["candles_insufficient"] += 1
 
                 # Rebuild from confirmed history so FVG age and H1 structure survive restarts.
                 state = SymbolState()
@@ -654,6 +704,8 @@ class IFVGH1OBScanner:
                 rsi_values = _rsi([x.close for x in candles], RSI_LENGTH)
                 _, _, adx_values = _dmi(candles, ADX_LENGTH)
                 h1 = _confirmed_h1(candles)
+                if len(h1) < 20:
+                    diagnostics["h1_insufficient"] += 1
                 h1_atrs = _atr(h1, 14)
                 h1_state_after_close: list[OBState] = []
                 ob_builder = OBState()
@@ -681,13 +733,18 @@ class IFVGH1OBScanner:
                     signal = self._signal_on_bar(
                         state, idx, confirmed_ob, allow_signal, atrs, rsi_values, adx_values,
                         ema_value=ema_value,
+                        diagnostics=diagnostics if idx == len(candles)-1 else None,
                     )
                     when = datetime.fromtimestamp(
                         (candle.timestamp+TF_MS)/1000, timezone.utc).isoformat()
                     self._manage(symbol, candle, when)
                     if idx == len(candles)-1 and signal is not None and allow_signal:
+                        diagnostics["demo_open_attempts"] += 1
                         if self._open(symbol, signal, when):
                             signals += 1
+                            diagnostics["demo_open_success"] += 1
+                        else:
+                            diagnostics["demo_open_rejected"] += 1
             except Exception:
                 errors += 1
                 log.exception("IFVG + H1 Order Block scan failed for %s", symbol)
@@ -695,7 +752,9 @@ class IFVGH1OBScanner:
         runtime.selected_symbols = manual
         runtime.last_scan_at = datetime.now(timezone.utc)
         runtime.scanner_state = "RUNNING" if errors == 0 else "RUNNING_WITH_ERRORS"
-        return {"symbols": len(symbols), "signals": signals, "errors": errors}
+        summary = {"symbols": len(symbols), "signals": signals, "errors": errors}
+        log.info("IFVG diagnostic 15m: %s", diagnostics)
+        return summary
 
     def run_forever(self, interval_seconds: int=60):
         while True:
