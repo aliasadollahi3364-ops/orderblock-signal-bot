@@ -249,12 +249,10 @@ class IFVGH1OBScanner:
         self.notify_signal = notify_signal
 
     def _signal_on_bar(self, state: SymbolState, idx: int, ob: OBState,
-                       allow_signal: bool) -> dict | None:
+                       allow_signal: bool, atrs: list[float],
+                       rsi_values: list[float], adx_values: list[float]) -> dict | None:
         bars = state.bars
         candle = bars[idx]
-        atrs = _atr(bars, ATR_LENGTH)
-        rsi_values = _rsi([x.close for x in bars], RSI_LENGTH)
-        _, _, adx_values = _dmi(bars, ADX_LENGTH)
         atr = atrs[idx]
         if not math.isfinite(atr) or atr <= 0:
             return None
@@ -274,20 +272,19 @@ class IFVGH1OBScanner:
         for fvg in state.fvgs:
             fvg.age += 1
         state.fvgs = [fvg for fvg in state.fvgs if fvg.age <= MAX_AGE]
-
         if idx >= 2:
             middle = bars[idx-1]
             middle_range = max(middle.high-middle.low, 1e-12)
             body_ratio = abs(middle.close-middle.open)/middle_range
             range_ratio = middle_range/safe_atr
             if candle.low > bars[idx-2].high:
-                state.fvgs.append(FVG(
-                    candle.low, bars[idx-2].high, 1, 0,
-                    (candle.low-bars[idx-2].high)/safe_atr, body_ratio, range_ratio))
+                state.fvgs.append(FVG(candle.low, bars[idx-2].high, 1, 0,
+                                      (candle.low-bars[idx-2].high)/safe_atr,
+                                      body_ratio, range_ratio))
             if candle.high < bars[idx-2].low:
-                state.fvgs.append(FVG(
-                    bars[idx-2].low, candle.high, -1, 0,
-                    (bars[idx-2].low-candle.high)/safe_atr, body_ratio, range_ratio))
+                state.fvgs.append(FVG(bars[idx-2].low, candle.high, -1, 0,
+                                      (bars[idx-2].low-candle.high)/safe_atr,
+                                      body_ratio, range_ratio))
         while len(state.fvgs) > MAX_MEMORY:
             state.fvgs.pop(0)
 
@@ -477,7 +474,7 @@ class IFVGH1OBScanner:
                         idx == len(candles)-1 and symbol in manual
                         and runtime.account.get_open_position(symbol, METHOD) is None
                     )
-                    signal = self._signal_on_bar(\n                        state, idx, confirmed_ob, allow_signal, atrs, rsi_values, adx_values)
+                    signal = self._signal_on_bar(state, idx, confirmed_ob, allow_signal, atrs, rsi_values, adx_values)
                     when = datetime.fromtimestamp(
                         (candle.timestamp+TF_MS)/1000, timezone.utc).isoformat()
                     self._manage(symbol, candle, when)
