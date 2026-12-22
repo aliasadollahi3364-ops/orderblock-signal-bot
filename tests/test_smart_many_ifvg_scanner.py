@@ -206,3 +206,41 @@ def test_signal_claim_survives_storage_recreation(tmp_path):
 
     restarted = SQLiteStore(database)
     assert restarted.claim_signal_notification(signal_id, "2026-12-22T12:15:00+00:00") is False
+
+
+
+def test_failed_demo_open_retries_without_repeating_signal_notification(tmp_path, monkeypatch):
+    account = DemoAccount(initial_balance=1000, margin_per_trade=10, leverage=5, fee_rate=0)
+    monkeypatch.setattr(runtime, "account", account)
+    monkeypatch.setattr(runtime, "storage", SQLiteStore(str(tmp_path / "retry.db")))
+    monkeypatch.setattr(runtime, "seen_signal_ids", set())
+    monkeypatch.setattr(runtime, "opened_signal_ids", set())
+    monkeypatch.setattr(runtime, "persist_demo_state", lambda: None)
+    notices = []
+    scanner = IFVGH1OBScanner(object(), notify=notices.append)
+    signal = {
+        "direction": 1, "entry": 100.0, "stop": 98.5,
+        "tp1": 101.5, "tp2": 103.0, "tp3": 104.5,
+        "source": "IFVG + VALID H1 ORDER BLOCK",
+    }
+    when = "2026-12-22T13:15:00+00:00"
+    original_open = account.open_position
+    attempts = {"count": 0}
+
+    def fail_once(*args, **kwargs):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise ValueError("Insufficient free demo margin.")
+        return original_open(*args, **kwargs)
+
+    monkeypatch.setattr(account, "open_position", fail_once)
+    assert scanner._open("BTC/USDT", signal, when) is False
+    assert len(notices) == 1
+    assert not account.open_positions
+
+    assert scanner._open("BTC/USDT", signal, when) is True
+    assert len(notices) == 1  # retry must not duplicate the original signal alert
+    assert len(account.open_positions) == 1
+
+    assert scanner._open("BTC/USDT", signal, when) is False
+    assert attempts["count"] == 2
