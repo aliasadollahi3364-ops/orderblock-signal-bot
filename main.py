@@ -165,8 +165,8 @@ async def run_crypto_scanner(settings: Settings) -> None:
             parts.append("شاخص دلار: داده در دسترس نیست")
         return "🗞 وضعیت خبر و بازار: " + " | ".join(parts or ["هنوز داده خبری دریافت نشده"]) + "؛ صرفاً اطلاع‌رسانی و بدون اثر بر سیگنال یا حد سود و ضرر."
 
-    if os.getenv("BOTKEEP_TREND_TARGETS_ENGINE", "false").lower() == "true":
-        from app.smart_many_ifvg_scanner import TrendTargetsSmartRangeScanner
+    if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true":
+        from app.smart_many_ifvg_scanner import IFVGH1OBScanner
 
         # Cancel obsolete unfilled OB/limit setups; preserve the demo balance,
         # open positions, trade history, selected symbols and Telegram settings.
