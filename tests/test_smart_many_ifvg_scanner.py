@@ -244,3 +244,30 @@ def test_failed_demo_open_retries_without_repeating_signal_notification(tmp_path
 
     assert scanner._open("BTC/USDT", signal, when) is False
     assert attempts["count"] == 2
+
+def test_ifvg_diagnostics_count_inversion_and_missing_near_ob(monkeypatch):
+    scanner = IFVGH1OBScanner(object())
+    history = candles(30)
+    history[-1] = Candle(history[-1].timestamp, 100, 103, 99, 102, 1000)
+    state = SymbolState(
+        bars=history,
+        fvgs=[FVG(top=101, bottom=100, direction=-1, age=0,
+                  gap_atr=0.5, body_ratio=0.7, range_atr=0.8)],
+    )
+    atrs = _atr(history, 14)
+    rsi_values = [50.0] * len(history)
+    adx_values = [30.0] * len(history)
+    diagnostics = {}
+    monkeypatch.setattr("app.smart_many_ifvg_scanner.runtime.ifvg_settings", {
+        **runtime.ifvg_settings, "use_near_ob": True, "near_ob": True,
+        "use_rsi": False, "use_adx": False, "use_quality_filter": True,
+        "use_ifvg": True, "use_ob_retest": False,
+    })
+    signal = scanner._signal_on_bar(
+        state, len(history) - 1, OBState(), True,
+        atrs, rsi_values, adx_values, diagnostics=diagnostics,
+    )
+    assert signal is None
+    assert diagnostics["atr_ready"] == 1
+    assert diagnostics["ifvg_inversions"] == 1
+    assert diagnostics["ifvg_distance_rejected"] == 1
