@@ -144,3 +144,31 @@ def test_h1_order_block_retest_generates_buy_after_touch_and_rejection():
     assert second["direction"] == 1
     assert second["source"] == "H1 ORDER BLOCK RETEST"
     assert not state.bull_touched
+
+
+def test_ob_candle_confirmation_switches_can_be_disabled_independently(monkeypatch):
+    scanner = IFVGH1OBScanner(object())
+    history = [
+        Candle(i * 900_000, 100.0, 103.0, 97.0, 100.5, 1000)
+        for i in range(30)
+    ]
+    # A bullish OB rejection that is not an engulfing candle or pin bar.
+    history[-2] = Candle(history[-2].timestamp, 101.0, 103.0, 100.5, 101.5, 1000)
+    history[-1] = Candle(history[-1].timestamp, 102.0, 104.0, 101.0, 103.0, 1000)
+    state = SymbolState(bars=history)
+    ob = OBState(bull_top=102.0, bull_bot=100.0, bull_start=12345, bull_age=2)
+    atrs = [1.0] * len(history)
+    rsi_values = [50.0] * len(history)
+    adx_values = [30.0] * len(history)
+
+    monkeypatch.setattr("app.smart_many_ifvg_scanner.runtime.ifvg_settings", {
+        **runtime.ifvg_settings, "use_engulf": False, "use_pin": False,
+    })
+    first = scanner._signal_on_bar(
+        state, len(history)-2, ob, False, atrs, rsi_values, adx_values
+    )
+    assert first is None
+    second = scanner._signal_on_bar(
+        state, len(history)-1, ob, True, atrs, rsi_values, adx_values
+    )
+    assert second is not None and second["direction"] == 1
