@@ -38,6 +38,7 @@ ATR_LENGTH, SL_MULTIPLIER = 14, 1.5
 TP_RR = (1.0, 2.0, 3.0)
 TP1_FRACTION, TP2_FRACTION = 0.33, 0.33
 MOVE_BE, MOVE_TP1 = True, True
+WICK_RATIO = max(1.0, float(os.getenv("BOTKEEP_IFVG_WICK_RATIO", "2.0")))
 
 # New controls added in the user's updated Pine source.
 USE_IFVG = os.getenv("BOTKEEP_IFVG_USE_IFVG", "true").lower() == "true"
@@ -344,6 +345,8 @@ class IFVGH1OBScanner:
         use_ifvg = switches.get("use_ifvg", USE_IFVG)
         use_retest = switches.get("use_ob_retest", USE_RETEST)
         use_quality = switches.get("use_quality_filter", True)
+        use_engulf = switches.get("use_engulf", True)
+        use_pin = switches.get("use_pin", True)
         rsi_buy_ok = not use_rsi or (math.isfinite(rsi_values[idx]) and rsi_values[idx] <= RSI_BUY_MAX)
         rsi_sell_ok = not use_rsi or (math.isfinite(rsi_values[idx]) and rsi_values[idx] >= RSI_SELL_MIN)
         adx_ok = not use_adx or (math.isfinite(adx_values[idx]) and adx_values[idx] >= ADX_MINIMUM)
@@ -412,10 +415,40 @@ class IFVGH1OBScanner:
         if ob.bear_top is not None and ob.bear_bot is not None and candle.high >= ob.bear_bot and candle.close <= ob.bear_top:
             state.bear_touched = True
 
+        # Optional candle confirmation for H1 OB rejection, matching Pine:
+        # Engulfing and Pin Bar are OR-combined; disabling both removes this gate.
+        body_size = abs(candle.close - candle.open)
+        upper_wick = candle.high - max(candle.open, candle.close)
+        lower_wick = min(candle.open, candle.close) - candle.low
+        previous = bars[idx - 1] if idx > 0 else None
+        bull_engulf = bool(
+            previous is not None and candle.close > candle.open
+            and previous.close < previous.open
+            and candle.close >= previous.open and candle.open <= previous.close
+        )
+        bear_engulf = bool(
+            previous is not None and candle.close < candle.open
+            and previous.close > previous.open
+            and candle.close <= previous.open and candle.open >= previous.close
+        )
+        candle_range = candle.high - candle.low
+        bull_pin = bool(
+            candle_range > 0 and lower_wick >= body_size * WICK_RATIO
+            and upper_wick <= candle_range * 0.25
+        )
+        bear_pin = bool(
+            candle_range > 0 and upper_wick >= body_size * WICK_RATIO
+            and lower_wick <= candle_range * 0.25
+        )
+        no_pattern = not use_engulf and not use_pin
+        bull_pattern = no_pattern or (use_engulf and bull_engulf) or (use_pin and bull_pin)
+        bear_pattern = no_pattern or (use_engulf and bear_engulf) or (use_pin and bear_pin)
         bull_reject = (state.bull_touched and ob.bull_top is not None
-                       and candle.close > ob.bull_top and candle.close > candle.open)
+                       and candle.close > ob.bull_top and candle.close > candle.open
+                       and bull_pattern)
         bear_reject = (state.bear_touched and ob.bear_bot is not None
-                       and candle.close < ob.bear_bot and candle.close < candle.open)
+                       and candle.close < ob.bear_bot and candle.close < candle.open
+                       and bear_pattern)
 
         ob_buy = bool(use_retest and allow_signal and not (buy_signal or sell_signal)
                       and bull_reject and rsi_buy_ok and adx_ok and ema_buy_ok)
