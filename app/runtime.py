@@ -23,6 +23,15 @@ class BotRuntime:
     storage: Any = None
     market_symbol_resolver: Any = None
     strategy_config: StrategyConfig = field(default_factory=StrategyConfig)
+    ifvg_settings: dict[str, bool] = field(default_factory=lambda: {
+        "use_ifvg": True,
+        "use_ob_retest": True,
+        "use_ema": False,
+        "use_rsi": True,
+        "use_adx": True,
+        "near_ob": True,
+        "use_quality_filter": True,
+    })
     pending_limits: PendingLimitBook = field(default_factory=PendingLimitBook)
     # Separate informational 4H OB proximity list; never used by entry execution.
     radar_watchlist: dict[str, dict[str, Any]] = field(default_factory=dict)
