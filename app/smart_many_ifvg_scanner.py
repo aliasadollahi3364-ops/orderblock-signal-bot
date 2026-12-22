@@ -245,69 +245,70 @@ class IFVGH1OBScanner:
         self.notify = notify or (lambda _: None)
         self.notify_signal = notify_signal
 
-    def _signal_on_bar(self, state: SymbolState, idx: int, h1_bars: list[Candle],
-                       h1_states: list[OBState]) -> dict | None:
+    def _signal_on_bar(self, state: SymbolState, idx: int, ob: OBState,
+                       allow_signal: bool) -> dict | None:
         bars = state.bars
-        c = bars[idx]
+        candle = bars[idx]
         atrs = _atr(bars, ATR_LENGTH)
-        rsi = _rsi([x.close for x in bars], RSI_LENGTH)
-        plus, minus, adx = _dmi(bars, ADX_LENGTH)
+        rsi_values = _rsi([x.close for x in bars], RSI_LENGTH)
+        _, _, adx_values = _dmi(bars, ADX_LENGTH)
         atr = atrs[idx]
         if not math.isfinite(atr) or atr <= 0:
             return None
         safe_atr = max(atr, 1e-12)
-        rsi_ok_buy = not USE_RSI or (math.isfinite(rsi[idx]) and rsi[idx] <= RSI_BUY_MAX)
-        rsi_ok_sell = not USE_RSI or (math.isfinite(rsi[idx]) and rsi[idx] >= RSI_SELL_MIN)
-        adx_ok = not USE_ADX or (math.isfinite(adx[idx]) and adx[idx] >= ADX_MINIMUM)
-        ob = h1_states[idx]
+        rsi_buy_ok = not USE_RSI or (math.isfinite(rsi_values[idx]) and rsi_values[idx] <= RSI_BUY_MAX)
+        rsi_sell_ok = not USE_RSI or (math.isfinite(rsi_values[idx]) and rsi_values[idx] >= RSI_SELL_MIN)
+        adx_ok = not USE_ADX or (math.isfinite(adx_values[idx]) and adx_values[idx] >= ADX_MINIMUM)
         bull_near = (ob.bull_top is not None and ob.bull_bot is not None
-                     and c.close >= ob.bull_bot-safe_atr*NEAR_DISTANCE
-                     and c.close <= ob.bull_top+safe_atr*NEAR_DISTANCE)
+                     and candle.close >= ob.bull_bot-safe_atr*NEAR_DISTANCE
+                     and candle.close <= ob.bull_top+safe_atr*NEAR_DISTANCE)
         bear_near = (ob.bear_top is not None and ob.bear_bot is not None
-                     and c.close <= ob.bear_top+safe_atr*NEAR_DISTANCE
-                     and c.close >= ob.bear_bot-safe_atr*NEAR_DISTANCE)
+                     and candle.close <= ob.bear_top+safe_atr*NEAR_DISTANCE
+                     and candle.close >= ob.bear_bot-safe_atr*NEAR_DISTANCE)
         bull_allowed = not NEAR_OB or bull_near
         bear_allowed = not NEAR_OB or bear_near
 
-        # Age existing FVGs before detecting the new three-candle formations.
-        for f in state.fvgs:
-            f.age += 1
-        state.fvgs = [f for f in state.fvgs if f.age <= MAX_AGE]
+        for fvg in state.fvgs:
+            fvg.age += 1
+        state.fvgs = [fvg for fvg in state.fvgs if fvg.age <= MAX_AGE]
+
         if idx >= 2:
             middle = bars[idx-1]
-            candle_range = max(middle.high-middle.low, 1e-12)
-            body_ratio = abs(middle.close-middle.open)/candle_range
-            range_ratio = candle_range/safe_atr
-            if c.low > bars[idx-2].high:
-                state.fvgs.append(FVG(c.low, bars[idx-2].high, 1, 0,
-                                      (c.low-bars[idx-2].high)/safe_atr,
-                                      body_ratio, range_ratio))
-            if c.high < bars[idx-2].low:
-                state.fvgs.append(FVG(bars[idx-2].low, c.high, -1, 0,
-                                      (bars[idx-2].low-c.high)/safe_atr,
-                                      body_ratio, range_ratio))
-        state.fvgs = state.fvgs[-MAX_MEMORY:]
+            middle_range = max(middle.high-middle.low, 1e-12)
+            body_ratio = abs(middle.close-middle.open)/middle_range
+            range_ratio = middle_range/safe_atr
+            if candle.low > bars[idx-2].high:
+                state.fvgs.append(FVG(
+                    candle.low, bars[idx-2].high, 1, 0,
+                    (candle.low-bars[idx-2].high)/safe_atr, body_ratio, range_ratio))
+            if candle.high < bars[idx-2].low:
+                state.fvgs.append(FVG(
+                    bars[idx-2].low, candle.high, -1, 0,
+                    (bars[idx-2].low-candle.high)/safe_atr, body_ratio, range_ratio))
+        while len(state.fvgs) > MAX_MEMORY:
+            state.fvgs.pop(0)
+
         min_gap, min_body, min_range, break_buffer = _quality(FILTER_MODE)
-        buy = sell = False
-        for f in reversed(state.fvgs):
-            quality = FILTER_MODE == "خاموش" or (
-                f.gap_atr >= min_gap and f.body_ratio >= min_body and f.range_atr >= min_range)
+        buy_signal = sell_signal = False
+        for fvg in reversed(state.fvgs[:]):
+            quality_ok = FILTER_MODE == "خاموش" or (
+                fvg.gap_atr >= min_gap and fvg.body_ratio >= min_body
+                and fvg.range_atr >= min_range)
             buffer = safe_atr*break_buffer
-            bull_inversion = f.direction == -1 and c.close > f.top+buffer
-            bear_inversion = f.direction == 1 and c.close < f.bottom-buffer
-            if bull_inversion or bear_inversion:
-                if quality and runtime.account.get_open_position_for_source if False else False:
-                    pass
-                if quality and not buy and not sell and runtime.account.get_open_position(state_symbol_placeholder := "", METHOD) is None:
-                    if bull_inversion and bull_allowed and rsi_ok_buy and adx_ok:
-                        buy = True
-                    if bear_inversion and bear_allowed and rsi_ok_sell and adx_ok:
-                        sell = True
-                state.fvgs.remove(f)
-        if not (buy or sell):
+            bullish_inversion = fvg.direction == -1 and candle.close > fvg.top+buffer
+            bearish_inversion = fvg.direction == 1 and candle.close < fvg.bottom-buffer
+            if bullish_inversion or bearish_inversion:
+                if allow_signal and quality_ok and not buy_signal and not sell_signal:
+                    if bullish_inversion and bull_allowed and rsi_buy_ok and adx_ok:
+                        buy_signal = True
+                    if bearish_inversion and bear_allowed and rsi_sell_ok and adx_ok:
+                        sell_signal = True
+                state.fvgs.remove(fvg)
+
+        if not (buy_signal or sell_signal):
             return None
-        direction = 1 if buy else -1
-        entry = c.close
+        direction = 1 if buy_signal else -1
+        entry = candle.close
         risk = safe_atr*SL_MULTIPLIER
         stop = entry-risk if direction == 1 else entry+risk
         return {
@@ -422,63 +423,65 @@ class IFVGH1OBScanner:
 
     def scan_once(self) -> dict[str, int]:
         manual = list(dict.fromkeys(runtime.manual_symbols))
-        active = [p.symbol for p in runtime.account.open_positions if p.method == METHOD]
-        symbols = list(dict.fromkeys(manual+active))
+        active_symbols = [p.symbol for p in runtime.account.open_positions if p.method == METHOD]
+        symbols = list(dict.fromkeys(manual + active_symbols))
         signals = errors = 0
         for symbol in symbols:
             try:
                 rows = self.market_data.fetch_ohlcv(symbol, TIMEFRAME, 600)
-                now = int(time.time()*1000)
-                bars = []
+                now_ms = int(time.time()*1000)
+                candles = []
                 for row in rows:
                     if len(row) < 6:
                         continue
                     ts = int(row[0])
-                    if ts+TF_MS > now:
+                    if ts + TF_MS > now_ms:
                         continue
-                    o,h,l,c,v = map(float,row[1:6])
-                    if not all(math.isfinite(x) for x in (o,h,l,c,v)) or min(o,h,l,c)<=0 or v<0:
+                    o, h, low, close, volume = map(float, row[1:6])
+                    if (not all(math.isfinite(x) for x in (o,h,low,close,volume))
+                            or min(o,h,low,close) <= 0 or volume < 0):
                         continue
-                    bars.append(Candle(ts,o,h,l,c,v))
-                bars = sorted({x.timestamp:x for x in bars}.values(),key=lambda x:x.timestamp)
-                if not bars:
+                    candles.append(Candle(ts,o,h,low,close,volume))
+                candles = sorted({x.timestamp:x for x in candles}.values(), key=lambda x:x.timestamp)
+                if not candles:
                     continue
+
+                # Rebuild from confirmed history so FVG age and H1 structure survive restarts.
                 state = SymbolState()
-                h1 = _confirmed_h1(bars)
-                h1_atr = _atr(h1,14)
-                h1_states: list[OBState] = []
-                ob = state.ob
-                for hi in range(len(h1)):
-                    _update_ob(ob,h1,h1_atr,hi)
-                    # security(...)[1] with lookahead_on: only previous completed H1 state is visible.
-                    h1_states.append(OBState(**vars(ob)))
-                h1_index = {b.timestamp//H1_MS:i for i,b in enumerate(h1)}
-                start = max(0,len(bars)-min(len(bars),600))
-                for idx in range(start,len(bars)):
-                    candle=bars[idx]
-                    hour=(candle.timestamp//H1_MS)-1
-                    hi=h1_index.get(hour)
-                    if hi is None:
-                        h1_states_for_bar=OBState()
-                    else:
-                        h1_states_for_bar=h1_states[hi]
-                    # Keep a per-symbol history and FVG memory across new bars.
-                    # State is reconstructed below from all confirmed candles on each scan.
-                    state.bars=bars[:idx+1]
-                    state.ob=h1_states_for_bar
-                    signal=self._signal_on_bar(state,idx,h1,h1_states)
-                    when=datetime.fromtimestamp((candle.timestamp+TF_MS)/1000,timezone.utc).isoformat()
-                    self._manage(symbol,candle,when)
-                    if idx==len(bars)-1 and signal and allow_signal:
-                        if self._open(symbol,signal,when):
-                            signals+=1
+                h1 = _confirmed_h1(candles)
+                h1_atrs = _atr(h1, 14)
+                h1_state_after_close: list[OBState] = []
+                ob_builder = OBState()
+                for hidx in range(len(h1)):
+                    _update_ob(ob_builder, h1, h1_atrs, hidx)
+                    h1_state_after_close.append(OBState(**vars(ob_builder)))
+                h1_by_open = {bar.timestamp//H1_MS: i for i, bar in enumerate(h1)}
+
+                for idx, candle in enumerate(candles):
+                    hour_of_previous_close = candle.timestamp//H1_MS - 1
+                    hidx = h1_by_open.get(hour_of_previous_close)
+                    confirmed_ob = h1_state_after_close[hidx] if hidx is not None else OBState()
+                    state.bars = candles[:idx+1]
+                    state.ob = confirmed_ob
+                    allow_signal = (
+                        idx == len(candles)-1 and symbol in manual
+                        and runtime.account.get_open_position(symbol, METHOD) is None
+                    )
+                    signal = self._signal_on_bar(state, idx, confirmed_ob, allow_signal)
+                    when = datetime.fromtimestamp(
+                        (candle.timestamp+TF_MS)/1000, timezone.utc).isoformat()
+                    self._manage(symbol, candle, when)
+                    if idx == len(candles)-1 and signal is not None and allow_signal:
+                        if self._open(symbol, signal, when):
+                            signals += 1
             except Exception:
-                errors+=1
-                log.exception("IFVG H1 OB scan failed for %s",symbol)
-        runtime.selected_symbols=manual
-        runtime.last_scan_at=datetime.now(timezone.utc)
-        runtime.scanner_state="RUNNING" if errors==0 else "RUNNING_WITH_ERRORS"
-        return {"symbols":len(symbols),"signals":signals,"errors":errors}
+                errors += 1
+                log.exception("IFVG + H1 Order Block scan failed for %s", symbol)
+
+        runtime.selected_symbols = manual
+        runtime.last_scan_at = datetime.now(timezone.utc)
+        runtime.scanner_state = "RUNNING" if errors == 0 else "RUNNING_WITH_ERRORS"
+        return {"symbols": len(symbols), "signals": signals, "errors": errors}
 
     def run_forever(self, interval_seconds: int=60):
         while True:
