@@ -175,7 +175,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
         for symbol in list(runtime.pending_limits.setups):
             cancelled.extend(runtime.pending_limits.cancel(
                 symbol, migration_time,
-                "استراتژی Botkeep جایگزین شد؛ سفارش‌های لیمیت قدیمی لغو شدند",
+                "موتور قبلی Botkeep غیرفعال شد؛ سفارش لیمیت قدیمی لغو شد",
             ))
         if cancelled:
             runtime.persist_pending_limits()
@@ -186,14 +186,14 @@ async def run_crypto_scanner(settings: Settings) -> None:
                     "معامله‌های باز و حساب دمو حفظ شدند؛ معاملات واقعی خاموش."
                 )
 
-        scanner = TrendTargetsSmartRangeScanner(
+        scanner = IFVGH1OBScanner(
             market_data=market_data,
             timeframe=settings.timeframe_entry,
             notify=notify,
             notify_signal=notify_unified_signal,
         )
         logger.info(
-            "Trend Targets PRO Smart Range scanner started on %s; manual symbols only; demo-only.",
+            "IFVG Sniper + Valid H1 Order Block scanner started on %s; manual symbols only; demo-only.",
             settings.timeframe_entry,
         )
         try:
