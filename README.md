@@ -6,17 +6,17 @@ A Telegram-connected, web-managed **demo-only** trading bot for WEEX market data
 
 The bot is intentionally limited to these strategy and market features:
 
-1. **4H Order Block (OB) entries**
+1. **4H Order Block (OB) entries** (HOKAS strategy only)
    - Only active, unused OB zones that meet the configured minimum score are eligible.
    - The 4H trend direction and SMA200 filter must agree with the trade direction.
    - A 15m candle must touch the OB and close with a valid bullish/bearish reversal pattern (engulfing or pin bar).
    - Entry is confirmed only when a later 15m candle closes through the reversal candle's high/low.
-2. **Trendline entries**
+2. **Trendline entries** (HOKAS strategy only)
    - Two confirmed 15m pivots define the valid trendline.
    - A confirmed candle close beyond the line arms a setup; it does not enter immediately.
    - A later candle must retest the broken line and close in the breakout direction.
    - A direction-aligned 4H OB must be nearby and the configured SMA200 filter must agree.
-3. **RSI divergence**
+3. **RSI divergence** (HOKAS strategy only)
    - Bullish and bearish divergence are calculated and displayed on signal charts/notifications.
    - Divergence is informational only; it does not create an independent trade or block an OB/trendline entry.
 4. **18K gold price and bubble report (HOKAS only)**
@@ -67,7 +67,7 @@ Botkeep runs only the uploaded **Trend Targets PRO - Smart Range** Pine v6 strat
 - Default demo balance: **100 USDT**.
 - Default margin per trade: **5 USDT**.
 - Default leverage: **5x**.
-- HOKAS retains its independent configured strategy. Botkeep runs only the uploaded Trend Targets PRO Smart Range logic.
+- HOKAS retains its independent configured strategy. Botkeep runs only the supplied IFVG Sniper + Valid H1 Order Block strategy.
 - Botkeep does not run the previous RSI/Bollinger entry engine or the separate legacy OB/trendline scanner.
 
 ## Persistence
