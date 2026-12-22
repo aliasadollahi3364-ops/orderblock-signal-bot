@@ -123,8 +123,8 @@ def test_h1_order_block_retest_generates_buy_after_touch_and_rejection():
         Candle(i * 900_000, 100.0, 103.0, 97.0, 100.5, 1000)
         for i in range(30)
     ]
-    history[-2] = Candle(history[-2].timestamp, 101.0, 103.0, 100.5, 101.5, 1000)
-    history[-1] = Candle(history[-1].timestamp, 102.0, 104.0, 101.0, 103.0, 1000)
+    history[-2] = Candle(history[-2].timestamp, 102.0, 103.0, 100.5, 101.0, 1000)
+    history[-1] = Candle(history[-1].timestamp, 100.5, 104.0, 100.2, 103.0, 1000)
     state = SymbolState(bars=history)
     ob = OBState(bull_top=102.0, bull_bot=100.0, bull_start=12345, bull_age=2)
     atrs = [1.0] * len(history)
