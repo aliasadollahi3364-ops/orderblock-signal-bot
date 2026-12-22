@@ -111,6 +111,12 @@ class SQLiteStore:
                 CREATE INDEX IF NOT EXISTS idx_notification_outbox_pending
                 ON notification_outbox(delivered_at, created_at)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS emitted_signals (
+                    signal_id TEXT PRIMARY KEY,
+                    created_at TEXT NOT NULL
+                )
+            """)
 
     @staticmethod
     def _position_payload(position: DemoPosition) -> dict[str, Any]:
@@ -250,6 +256,15 @@ class SQLiteStore:
                 "INSERT INTO pending_setups(symbol, payload) VALUES (?, ?)",
                 new_pending_rows,
             )
+
+    def claim_signal_notification(self, signal_id: str, created_at: str) -> bool:
+        """Atomically claim a signal key so one candle can notify only once, across restarts."""
+        with self._connect() as db:
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO emitted_signals(signal_id, created_at) VALUES (?, ?)",
+                (signal_id, created_at),
+            )
+            return cursor.rowcount == 1
 
     def load_notification_outbox(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._connect() as db:
