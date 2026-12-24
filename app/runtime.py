@@ -35,6 +35,9 @@ class BotRuntime:
         "use_quality_filter": True,
         "use_engulf": True,
         "use_pin": True,
+        "ob_need_fvg": True,
+        "ob_need_sweep": False,
+        "ob_first_only": True,
     })
     pending_limits: PendingLimitBook = field(default_factory=PendingLimitBook)
     # Separate informational 4H OB proximity list; never used by entry execution.
