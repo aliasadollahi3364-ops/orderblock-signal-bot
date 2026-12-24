@@ -40,13 +40,17 @@ TP_RR = (1.0, 2.0, 3.0)
 TP1_FRACTION, TP2_FRACTION = 0.33, 0.33
 MOVE_BE, MOVE_TP1 = True, True
 WICK_RATIO = max(1.0, float(os.getenv("BOTKEEP_IFVG_WICK_RATIO", "2.0")))
+OB_NEED_FVG = os.getenv("BOTKEEP_IFVG_OB_NEED_FVG", "true").lower() == "true"
+OB_NEED_SWEEP = os.getenv("BOTKEEP_IFVG_OB_NEED_SWEEP", "false").lower() == "true"
+SWEEP_LOOKBACK = max(3, min(50, int(os.getenv("BOTKEEP_IFVG_SWEEP_LOOKBACK", "10"))))
+OB_FIRST_ONLY = os.getenv("BOTKEEP_IFVG_OB_FIRST_ONLY", "true").lower() == "true"
 
 # New controls added in the user's updated Pine source.
 USE_IFVG = os.getenv("BOTKEEP_IFVG_USE_IFVG", "true").lower() == "true"
 USE_RETEST = os.getenv("BOTKEEP_IFVG_USE_OB_RETEST", "true").lower() == "true"
 USE_EMA = os.getenv("BOTKEEP_IFVG_USE_EMA", "false").lower() == "true"
-EMA_LENGTH = max(1, int(os.getenv("BOTKEEP_IFVG_EMA_LENGTH", "15")))
-EMA_TIMEFRAME = os.getenv("BOTKEEP_IFVG_EMA_TIMEFRAME", "15")
+EMA_LENGTH = max(1, int(os.getenv("BOTKEEP_IFVG_EMA_LENGTH", "200")))
+EMA_TIMEFRAME = os.getenv("BOTKEEP_IFVG_EMA_TIMEFRAME", "60")
 TP1_FRACTION = min(0.98, max(0.01, float(os.getenv("BOTKEEP_IFVG_TP1_PERCENT", "33")) / 100))
 TP2_FRACTION = min(0.98, max(0.01, float(os.getenv("BOTKEEP_IFVG_TP2_PERCENT", "33")) / 100))
 
@@ -241,6 +245,16 @@ class OBState:
     bear_age: int = 100000
     swing_high: float | None = None
     swing_low: float | None = None
+    pb_top: float | None = None
+    pb_bot: float | None = None
+    pb_time: int | None = None
+    pb_bar: int | None = None
+    pb_break: int | None = None
+    ps_top: float | None = None
+    ps_bot: float | None = None
+    ps_time: int | None = None
+    ps_bar: int | None = None
+    ps_break: int | None = None
 
 
 @dataclass
@@ -254,6 +268,8 @@ class SymbolState:
     bear_touched: bool = False
     last_bull_start: int | None = None
     last_bear_start: int | None = None
+    bull_used_start: int | None = None
+    bear_used_start: int | None = None
 
 
 def _quality(mode: str):
@@ -269,8 +285,12 @@ def _quality(mode: str):
 
 
 def _update_ob(state: OBState, h1: list[Candle], atrs: list[float], idx: int) -> None:
-    """Mirror f_orderblocks() on closed H1 bars."""
+    """Build confirmed H1 OBs using the uploaded Pine candidate/validation rules."""
     c = h1[idx]
+    switches = runtime.ifvg_settings
+    need_fvg = switches.get("ob_need_fvg", OB_NEED_FVG)
+    need_sweep = switches.get("ob_need_sweep", OB_NEED_SWEEP)
+    sweep_lookback = max(3, min(50, int(switches.get("sweep_lookback", SWEEP_LOOKBACK))))
     ph_idx = idx - PIVOT_LENGTH
     if ph_idx >= PIVOT_LENGTH and ph_idx + PIVOT_LENGTH < len(h1):
         window = h1[ph_idx-PIVOT_LENGTH:ph_idx+PIVOT_LENGTH+1]
@@ -282,28 +302,74 @@ def _update_ob(state: OBState, h1: list[Candle], atrs: list[float], idx: int) ->
 
     state.bull_age += 1
     state.bear_age += 1
-    atr = atrs[idx]
-    body = abs(c.close-c.open)
-    strong_bull = c.close > c.open and body >= atr*OB_MIN_DISPLACEMENT
-    strong_bear = c.close < c.open and body >= atr*OB_MIN_DISPLACEMENT
-    bull_break = (state.swing_high is not None and c.close > state.swing_high
-                  and idx > 0 and h1[idx-1].close <= state.swing_high and strong_bull)
-    bear_break = (state.swing_low is not None and c.close < state.swing_low
-                  and idx > 0 and h1[idx-1].close >= state.swing_low and strong_bear)
+    bull_break = state.swing_high is not None and c.close > state.swing_high
+    bear_break = state.swing_low is not None and c.close < state.swing_low
+
     if bull_break:
-        for j in range(1, OB_SEARCH+1):
-            k = idx-j
-            if k >= 0 and h1[k].close < h1[k].open:
-                state.bull_top, state.bull_bot = h1[k].open, h1[k].low
-                state.bull_start, state.bull_age = h1[k].timestamp, 0
-                break
+        state.swing_high = None
+        found = next((j for j in range(1, min(OB_SEARCH, idx) + 1)
+                      if h1[idx-j].close < h1[idx-j].open), None)
+        if found is not None:
+            swept = not need_sweep
+            if need_sweep and idx-found-2 >= 0:
+                prev_low = h1[idx-found-2].low
+                for k in range(found+2, found+1+sweep_lookback+1):
+                    if idx-k >= 0:
+                        prev_low = min(prev_low, h1[idx-k].low)
+                swept = min(h1[idx-found].low, h1[idx-found-1].low) < prev_low
+            if swept:
+                state.pb_top, state.pb_bot = h1[idx-found].open, h1[idx-found].low
+                state.pb_time, state.pb_bar, state.pb_break = h1[idx-found].timestamp, idx-found, idx
+
     if bear_break:
-        for j in range(1, OB_SEARCH+1):
-            k = idx-j
-            if k >= 0 and h1[k].close > h1[k].open:
-                state.bear_top, state.bear_bot = h1[k].high, h1[k].open
-                state.bear_start, state.bear_age = h1[k].timestamp, 0
-                break
+        state.swing_low = None
+        found = next((j for j in range(1, min(OB_SEARCH, idx) + 1)
+                      if h1[idx-j].close > h1[idx-j].open), None)
+        if found is not None:
+            swept = not need_sweep
+            if need_sweep and idx-found-2 >= 0:
+                prev_high = h1[idx-found-2].high
+                for k in range(found+2, found+1+sweep_lookback+1):
+                    if idx-k >= 0:
+                        prev_high = max(prev_high, h1[idx-k].high)
+                swept = max(h1[idx-found].high, h1[idx-found-1].high) > prev_high
+            if swept:
+                state.ps_top, state.ps_bot = h1[idx-found].high, h1[idx-found].open
+                state.ps_time, state.ps_bar, state.ps_break = h1[idx-found].timestamp, idx-found, idx
+
+    atr = atrs[idx]
+    if state.pb_time is not None and state.pb_bar is not None and state.pb_break is not None:
+        d = idx - state.pb_bar
+        strong = any(h1[k].close-h1[k].open >= atr*OB_MIN_DISPLACEMENT
+                     for k in range(state.pb_bar+1, idx+1)) if math.isfinite(atr) else False
+        gap = not need_fvg
+        if need_fvg and d >= 2:
+            gap = any(h1[k].low > h1[k+2].high for k in range(state.pb_bar+1, idx-1))
+        if c.close < state.pb_bot:
+            state.pb_time = state.pb_bar = state.pb_break = None
+        elif strong and gap:
+            state.bull_top, state.bull_bot = state.pb_top, state.pb_bot
+            state.bull_start, state.bull_age = state.pb_time, 0
+            state.pb_time = state.pb_bar = state.pb_break = None
+        elif idx-state.pb_break >= 2:
+            state.pb_time = state.pb_bar = state.pb_break = None
+
+    if state.ps_time is not None and state.ps_bar is not None and state.ps_break is not None:
+        d = idx - state.ps_bar
+        strong = any(h1[k].open-h1[k].close >= atr*OB_MIN_DISPLACEMENT
+                     for k in range(state.ps_bar+1, idx+1)) if math.isfinite(atr) else False
+        gap = not need_fvg
+        if need_fvg and d >= 2:
+            gap = any(h1[k].high < h1[k+2].low for k in range(state.ps_bar+1, idx-1))
+        if c.close > state.ps_top:
+            state.ps_time = state.ps_bar = state.ps_break = None
+        elif strong and gap:
+            state.bear_top, state.bear_bot = state.ps_top, state.ps_bot
+            state.bear_start, state.bear_age = state.ps_time, 0
+            state.ps_time = state.ps_bar = state.ps_break = None
+        elif idx-state.ps_break >= 2:
+            state.ps_time = state.ps_bar = state.ps_break = None
+
     if state.bull_bot is not None and c.close < state.bull_bot:
         state.bull_top = state.bull_bot = state.bull_start = None
         state.bull_age = 100000
@@ -467,12 +533,13 @@ class IFVGH1OBScanner:
         no_pattern = not use_engulf and not use_pin
         bull_pattern = no_pattern or (use_engulf and bull_engulf) or (use_pin and bull_pin)
         bear_pattern = no_pattern or (use_engulf and bear_engulf) or (use_pin and bear_pin)
+        first_only = switches.get("ob_first_only", OB_FIRST_ONLY)
         bull_reject = (state.bull_touched and ob.bull_top is not None
                        and candle.close > ob.bull_top and candle.close > candle.open
-                       and bull_pattern)
+                       and bull_pattern and (not first_only or ob.bull_start != state.bull_used_start))
         bear_reject = (state.bear_touched and ob.bear_bot is not None
                        and candle.close < ob.bear_bot and candle.close < candle.open
-                       and bear_pattern)
+                       and bear_pattern and (not first_only or ob.bear_start != state.bear_used_start))
 
         if diagnostics is not None and allow_signal:
             if ob.bull_top is not None or ob.bear_top is not None:
@@ -494,8 +561,10 @@ class IFVGH1OBScanner:
                        and bear_reject and rsi_sell_ok and adx_ok and ema_sell_ok)
         if bull_reject:
             state.bull_touched = False
+            state.bull_used_start = ob.bull_start
         if bear_reject:
             state.bear_touched = False
+            state.bear_used_start = ob.bear_start
         if ob_buy:
             buy_signal, buy_source = True, "H1 ORDER BLOCK RETEST"
         if ob_sell:
