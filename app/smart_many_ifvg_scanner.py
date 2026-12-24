@@ -344,7 +344,7 @@ def _update_ob(state: OBState, h1: list[Candle], atrs: list[float], idx: int) ->
                      for k in range(state.pb_bar+1, idx+1)) if math.isfinite(atr) else False
         gap = not need_fvg
         if need_fvg and d >= 2:
-            gap = any(h1[k].low > h1[k+2].high for k in range(state.pb_bar+1, idx-1))
+            gap = any(h1[k].low > h1[k-2].high for k in range(state.pb_bar+2, idx+1))
         if c.close < state.pb_bot:
             state.pb_time = state.pb_bar = state.pb_break = None
         elif strong and gap:
@@ -360,7 +360,7 @@ def _update_ob(state: OBState, h1: list[Candle], atrs: list[float], idx: int) ->
                      for k in range(state.ps_bar+1, idx+1)) if math.isfinite(atr) else False
         gap = not need_fvg
         if need_fvg and d >= 2:
-            gap = any(h1[k].high < h1[k+2].low for k in range(state.ps_bar+1, idx-1))
+            gap = any(h1[k].high < h1[k-2].low for k in range(state.ps_bar+2, idx+1))
         if c.close > state.ps_top:
             state.ps_time = state.ps_bar = state.ps_break = None
         elif strong and gap:
