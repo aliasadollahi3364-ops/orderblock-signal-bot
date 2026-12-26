@@ -94,17 +94,33 @@ class YekKimchiScanner:
                 bases.append(base)
         markets = self._load_upbit_markets()
         valid = [base for base in bases if f"KRW-{base}" in markets]
-        if not valid or "KRW-USDT" not in markets:
-            raise RuntimeError("Upbit KRW markets or KRW-USDT conversion market unavailable.")
+        if not valid:
+            raise RuntimeError("None of the selected symbols has a KRW market on Upbit.")
+
+        # Prefer a direct KRW-USDT quote. If unavailable, derive KRW per USDT
+        # from Upbit's BTC cross markets: (KRW per BTC) / (USDT per BTC).
+        if "KRW-USDT" in markets:
+            conversion_markets = ["KRW-USDT"]
+            conversion_mode = "direct"
+        elif {"KRW-BTC", "USDT-BTC"}.issubset(markets):
+            conversion_markets = ["KRW-BTC", "USDT-BTC"]
+            conversion_mode = "btc_cross"
+        else:
+            raise RuntimeError("Upbit has no supported USDT/KRW conversion route.")
 
         # Both endpoints accept batches; avoid one request per coin.
-        upbit_markets = ["KRW-USDT"] + [f"KRW-{base}" for base in valid]
+        upbit_markets = conversion_markets + [f"KRW-{base}" for base in valid]
         upbit_rows = self._get_json(
             f"{UPBIT_BASE}/ticker", params={"markets": ",".join(upbit_markets)}
         )
         upbit = {row["market"]: float(row["trade_price"]) for row in upbit_rows
                  if row.get("market") and row.get("trade_price")}
-        fx = upbit.get("KRW-USDT")
+        if conversion_mode == "direct":
+            fx = upbit.get("KRW-USDT")
+        else:
+            krw_per_btc = upbit.get("KRW-BTC")
+            usdt_per_btc = upbit.get("USDT-BTC")
+            fx = krw_per_btc / usdt_per_btc if krw_per_btc and usdt_per_btc else None
         if not fx or fx <= 0:
             raise RuntimeError("Upbit USDT/KRW conversion quote is missing.")
 
