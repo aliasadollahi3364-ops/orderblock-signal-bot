@@ -670,6 +670,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 "/strategy نام_گزینه on|off|عدد - تغییر تنظیم\n"
             )
             + ("/filters - پنل روشن/خاموش فیلترهای IFVG و اردربلاک H1\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
+            + ("/kimchi - پنل موتور مستقل اختلاف قیمت آپ‌بیت/بایننس\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
             + "/menu - منوی اصلی\n/help - راهنما",
             reply_markup=_main_menu(context.application.bot_data.get("enable_gold_price_report", True)),
         )
