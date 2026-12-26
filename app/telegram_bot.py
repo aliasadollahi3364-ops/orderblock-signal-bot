@@ -31,6 +31,7 @@ def _main_menu(enable_gold_price_report: bool = True) -> ReplyKeyboardMarkup:
         rows.append(["🥇 نرخ لحظه‌ای طلا"])
     if ifvg_mode:
         rows.append(["⚙️ فیلترهای سیگنال"])
+        rows.append(["🌏 موتور Yek Trader"])
     else:
         rows.append(["⚙️ تنظیمات کلی استراتژی"])
     rows.append(["/help", "/menu"])
@@ -93,6 +94,8 @@ async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     text = (update.effective_message.text or "").strip()
     if text == "⚙️ فیلترهای سیگنال":
         await filters_panel(update, context)
+    elif text == "🌏 موتور Yek Trader":
+        await yek_kimchi_panel(update, context)
     elif text == "⚙️ تنظیمات کلی استراتژی":
         if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true":
             await _reply_temporary(
@@ -544,6 +547,72 @@ async def ifvg_filter_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     )
 
 
+def _yek_kimchi_text() -> str:
+    enabled = bool(runtime.yek_kimchi_enabled)
+    lines = [
+        "🌏 موتور مستقل Yek Trader — اسکن اختلاف آپ‌بیت/بایننس",
+        f"وضعیت: {'🟢 روشن' if enabled else '🔴 خاموش'}",
+        "اسکن روی نمادهای دستی مشترک Botkeep انجام می‌شود؛ موتور IFVG مستقل است.",
+        "منبع: API عمومی Upbit و Binance | فاصله اسکن: ۳۰ ثانیه",
+        "فرمول تقریبی: (قیمت آپ‌بیت ÷ نرخ USDT/KRW آپ‌بیت ÷ قیمت بایننس − ۱) × ۱۰۰",
+        "هشدار در اختلاف ۳٪ تا ۳۰٪؛ اختلاف بالاتر از ۳۰٪ مشکوک علامت‌گذاری می‌شود.",
+        "این نسخه بازسازی تقریبی است؛ محاسبه سمت سرور خصوصی Yek Trader در ZIP موجود نبود.",
+        "هشدارها فقط اطلاع‌رسانی‌اند و معامله، حدضرر، حدسود یا پوزیشن دمو نمی‌سازند.",
+        "",
+    ]
+    if runtime.yek_kimchi_last_scan_at:
+        lines.append(f"آخرین اسکن: {runtime.yek_kimchi_last_scan_at}")
+    latest = sorted(
+        runtime.yek_kimchi_latest.values(),
+        key=lambda item: abs(float(item.get("gap_pct", 0))),
+        reverse=True,
+    )
+    if latest:
+        lines.append("آخرین اختلاف‌های ثبت‌شده:")
+        for item in latest[:15]:
+            gap = float(item.get("gap_pct", 0))
+            lines.append(f"{item.get('symbol')} | {gap:+.2f}% | {item.get('state')}")
+    else:
+        lines.append("هنوز داده‌ای از اسکن دریافت نشده است.")
+    return "\\n".join(lines)
+
+
+def _yek_kimchi_keyboard() -> InlineKeyboardMarkup:
+    label = "🔴 خاموش‌کردن موتور" if runtime.yek_kimchi_enabled else "🟢 روشن‌کردن موتور"
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton(label, callback_data="yek_kimchi:toggle"),
+        InlineKeyboardButton("🔄 تازه‌سازی", callback_data="yek_kimchi:refresh"),
+    ]])
+
+
+async def yek_kimchi_panel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _authorized(update, context):
+        return
+    await update.effective_message.reply_text(
+        _yek_kimchi_text(), reply_markup=_yek_kimchi_keyboard()
+    )
+
+
+async def yek_kimchi_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if query is None:
+        return
+    allowed_chat_id = context.application.bot_data.get("allowed_chat_id")
+    actual_chat_id = update.effective_chat.id if update.effective_chat else None
+    if not allowed_chat_id or str(actual_chat_id) != str(allowed_chat_id):
+        await query.answer("دسترسی مجاز نیست.", show_alert=True)
+        return
+    await query.answer()
+    action = (query.data or "").split(":", 1)[-1]
+    if action == "toggle":
+        runtime.yek_kimchi_enabled = not runtime.yek_kimchi_enabled
+        if runtime.storage is not None:
+            runtime.storage.save_yek_kimchi_enabled(runtime.yek_kimchi_enabled)
+    await query.edit_message_text(
+        _yek_kimchi_text(), reply_markup=_yek_kimchi_keyboard()
+    )
+
+
 async def market_context_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not await _authorized(update, context):
         return
@@ -623,6 +692,7 @@ def build_telegram_application(
     ]
     if ifvg_mode:
         commands.append(("filters", filters_panel))
+        commands.append(("kimchi", yek_kimchi_panel))
     if not ifvg_mode:
         commands.extend([
             ("radar", radar_watchlist), ("market", market_context_command),
@@ -633,5 +703,6 @@ def build_telegram_application(
     for command, callback in commands:
         application.add_handler(CommandHandler(command, callback))
     application.add_handler(CallbackQueryHandler(ifvg_filter_callback, pattern=r"^ifvg_filter:"))
+    application.add_handler(CallbackQueryHandler(yek_kimchi_callback, pattern=r"^yek_kimchi:"))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, menu_router))
     return application
