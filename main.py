@@ -196,8 +196,32 @@ async def run_crypto_scanner(settings: Settings) -> None:
             "IFVG Sniper + Valid H1 Order Block scanner started on %s; manual symbols only; demo-only.",
             settings.timeframe_entry,
         )
+        async def run_yek_kimchi_engine() -> None:
+            from app.yek_kimchi_scanner import YekKimchiScanner
+
+            yek_scanner = YekKimchiScanner(
+                notify=notify,
+                get_symbols=lambda: list(runtime.manual_symbols),
+                interval_seconds=int(os.getenv("BOTKEEP_YEK_KIMCHI_INTERVAL_SECONDS", "30")),
+            )
+            logger.info("Yek Kimchi approximate alert engine configured; enabled=%s.", runtime.yek_kimchi_enabled)
+            while True:
+                if runtime.yek_kimchi_enabled:
+                    try:
+                        observations = await asyncio.to_thread(yek_scanner.scan_once)
+                        runtime.yek_kimchi_latest = {
+                            str(item["symbol"]).split("/", 1)[0]: item for item in observations
+                        }
+                        runtime.yek_kimchi_last_scan_at = yek_scanner.last_scan_at
+                    except Exception:
+                        logger.exception("Yek Kimchi scan failed; will retry next cycle.")
+                await asyncio.sleep(yek_scanner.interval_seconds)
+
+        tasks = [asyncio.to_thread(scanner.run_forever, settings.scan_interval_seconds)]
+        if os.getenv("BOTKEEP_YEK_KIMCHI_ENGINE", "false").lower() == "true":
+            tasks.append(run_yek_kimchi_engine())
         try:
-            await asyncio.to_thread(scanner.run_forever, settings.scan_interval_seconds)
+            await asyncio.gather(*tasks)
         finally:
             market_data.close()
         return
@@ -548,6 +572,9 @@ async def main() -> None:
     runtime.storage = store
     runtime.ifvg_settings = store.load_ifvg_settings(runtime.ifvg_settings)
     store.save_ifvg_settings(runtime.ifvg_settings)
+    runtime.yek_kimchi_enabled = store.load_yek_kimchi_enabled(
+        os.getenv("BOTKEEP_YEK_KIMCHI_ENGINE", "false").lower() == "true"
+    )
     runtime.pending_limits = store.load_pending_setups()
     # Keep the user's manually selected symbols and the existing demo ledger.
     runtime.manual_symbols = store.load_manual_symbols()

@@ -44,6 +44,10 @@ class BotRuntime:
     radar_watchlist: dict[str, dict[str, Any]] = field(default_factory=dict)
     market_context: dict[str, Any] = field(default_factory=dict)
     crypto_news: list[dict[str, Any]] = field(default_factory=list)
+    # Independent Upbit/Binance spread-alert engine; never opens demo positions.
+    yek_kimchi_enabled: bool = True
+    yek_kimchi_latest: dict[str, dict[str, Any]] = field(default_factory=dict)
+    yek_kimchi_last_scan_at: str | None = None
 
     def _pending_fills_reconciled(self) -> bool:
         # A candle can fill both limits at once. The book marks both FILLED
