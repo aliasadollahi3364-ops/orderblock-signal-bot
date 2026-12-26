@@ -337,6 +337,27 @@ class SQLiteStore:
             except (TypeError, ValueError, json.JSONDecodeError):
                 return dict(defaults)
 
+    def save_yek_kimchi_enabled(self, enabled: bool) -> None:
+        """Persist the independent Yek Kimchi alert-engine switch."""
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO scanner_settings(key, value) VALUES ('yek_kimchi_enabled', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (json.dumps(bool(enabled)),),
+            )
+
+    def load_yek_kimchi_enabled(self, default: bool = True) -> bool:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT value FROM scanner_settings WHERE key='yek_kimchi_enabled'"
+            ).fetchone()
+            if row is None:
+                return bool(default)
+            try:
+                return bool(json.loads(row["value"]))
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return bool(default)
+
     def save_manual_symbols(self, symbols: list[str]) -> None:
         with self._connect() as db:
             db.execute(
