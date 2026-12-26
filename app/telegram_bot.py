@@ -574,7 +574,7 @@ def _yek_kimchi_text() -> str:
             lines.append(f"{item.get('symbol')} | {gap:+.2f}% | {item.get('state')}")
     else:
         lines.append("هنوز داده‌ای از اسکن دریافت نشده است.")
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def _yek_kimchi_keyboard() -> InlineKeyboardMarkup:
@@ -690,7 +690,7 @@ def build_telegram_application(
         ("history", trade_history), ("stats", stats), ("help", help_command),
         ("add", add_symbol), ("remove", remove_symbol), ("symbols", list_symbols),
     ]
-    if ifvg_mode:
+    if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true":
         commands.append(("filters", filters_panel))
         commands.append(("kimchi", yek_kimchi_panel))
     if not ifvg_mode:
