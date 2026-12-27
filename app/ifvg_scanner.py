@@ -13,6 +13,7 @@ from typing import Any, Callable
 from app.demo import Side
 from app.runtime import runtime
 from app.strategy_pine_v6 import Candle
+from app.order_block_h1 import detect_h1_order_blocks, ob_retest_signal, zone_distance_atr
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +98,7 @@ class IFVGSniperScanner:
         self.timeframe_ms = TIMEFRAME_MS
         self.notify = notify or (lambda message: None)
         self._states: dict[str, SymbolState] = {}
+        self._used_ob: dict[tuple[str, int], bool] = {}
 
     def _notify_position_events(self, position: Any, events: list[dict], event_time: str) -> None:
         for event in events:
