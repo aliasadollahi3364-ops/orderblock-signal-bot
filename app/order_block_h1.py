@@ -121,20 +121,21 @@ def detect_h1_order_blocks(
             continue
 
         # Confirmation must occur within two H1 bars after the BOS.
-        confirmed = False
+        strong_seen = False
+        gap_seen = not require_fvg
         for k in range(i + 1, min(i + 3, len(candles))):
             bar = candles[k]
             atr_k = _atr_at(candles, k)
             if atr_k is None:
                 continue
             displacement = (bar.close - bar.open) if direction == 1 else (bar.open - bar.close)
-            strong = displacement >= atr_k * min_displacement_atr
-            gap = not require_fvg
+            strong_seen = strong_seen or displacement >= atr_k * min_displacement_atr
             if require_fvg and k >= 2:
-                gap = (bar.low > candles[k - 2].high) if direction == 1 else (bar.high < candles[k - 2].low)
-            if strong and gap:
-                confirmed = True
-                break
+                gap_seen = gap_seen or (
+                    (bar.low > candles[k - 2].high) if direction == 1
+                    else (bar.high < candles[k - 2].low)
+                )
+        confirmed = strong_seen and gap_seen
         if not confirmed:
             continue
 
