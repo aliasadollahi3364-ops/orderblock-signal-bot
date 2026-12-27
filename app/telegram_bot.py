@@ -479,6 +479,8 @@ IFVG_FILTER_LABELS = {
     "ob_need_fvg": "الزام تشکیل FVG پس از شکست برای اعتبار OB",
     "ob_need_sweep": "الزام جمع‌آوری نقدینگی پیش از OB",
     "ob_first_only": "فقط اولین واکنش به هر OB",
+    "ob_score_volume": "امتیازدهی کیفیت OB بر اساس حجم",
+    "ob_score_sweep": "امتیازدهی کیفیت OB بر اساس نقدینگی‌گیری",
 }
 
 
@@ -489,7 +491,7 @@ def _ifvg_filter_keyboard() -> InlineKeyboardMarkup:
     for index in range(0, len(keys), 2):
         row = []
         for key in keys[index:index + 2]:
-            state = bool(settings.get(key, False))
+            state = bool(settings.get(key, key in {"ob_score_volume", "ob_score_sweep"}))
             row.append(InlineKeyboardButton(
                 f"{'🟢 روشن' if state else '🔴 خاموش'} | {IFVG_FILTER_LABELS[key]}",
                 callback_data=f"ifvg_filter:{key}",
@@ -506,12 +508,15 @@ def _ifvg_filter_text() -> str:
         "",
     ]
     for key, label in IFVG_FILTER_LABELS.items():
-        lines.append(f"{'🟢 روشن' if runtime.ifvg_settings.get(key, False) else '🔴 خاموش'} — {label}")
+        default_on = key in {"ob_score_volume", "ob_score_sweep"}
+        lines.append(f"{'🟢 روشن' if runtime.ifvg_settings.get(key, default_on) else '🔴 خاموش'} — {label}")
     lines += [
         "",
         "EMA فقط وقتی روشن باشد دروازه ورود می‌شود؛ تنظیم دوره و تایم‌فریم EMA فعلاً از پیکربندی سرور خوانده می‌شود.",
         "تأییدهای Engulfing و Pin Bar فقط روی سیگنال برگشت از OB H1 اثر دارند؛ اگر هر دو خاموش باشند، تأیید کندلی حذف می‌شود.",
         "نسبت سایه به بدنه پین‌بار فعلاً از تنظیم سرور (پیش‌فرض ۲.۰) خوانده می‌شود.",
+        "انتخاب OB از بین همه کندل‌های مخالفِ بازه جست‌وجو با امتیاز ۰ تا ۱۰۰ انجام می‌شود؛ حداقل امتیاز پذیرش ۶۰ است.",
+        "امتیاز از بدنه، فشردگی محدوده، تازگی، حجم، قدرت شکست ساختار و نقدینگی‌گیری ساخته می‌شود.",
         "اعتبار FVG، جمع‌آوری نقدینگی و اولین واکنش برای ساخت اردربلاک H1 اعمال می‌شوند.",
         "خاموش‌کردن IFVG یا برگشت OB فقط همان مسیر سیگنال را متوقف می‌کند.",
     ]
