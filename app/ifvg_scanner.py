@@ -13,7 +13,6 @@ from typing import Any, Callable
 from app.demo import Side
 from app.runtime import runtime
 from app.strategy_pine_v6 import Candle
-from app.order_block_h1 import detect_h1_order_blocks, ob_retest_signal, zone_distance_atr
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +97,6 @@ class IFVGSniperScanner:
         self.timeframe_ms = TIMEFRAME_MS
         self.notify = notify or (lambda message: None)
         self._states: dict[str, SymbolState] = {}
-        self._used_ob: dict[tuple[str, int], bool] = {}
 
     def _notify_position_events(self, position: Any, events: list[dict], event_time: str) -> None:
         for event in events:
@@ -296,8 +294,6 @@ class IFVGSniperScanner:
         side = str(signal["side"])
         entry = float(signal["entry"])
         stop = float(signal["stop"])
-        method = str(signal.get("method", "IFVG_SNIPER"))
-        source = "OB_H1" if method == "OB_H1_RETEST" else "IFVG"
         direction = 1.0 if side == "BUY" else -1.0
         event_time = datetime.fromtimestamp(
             (candle.timestamp + self.timeframe_ms) / 1000, timezone.utc
@@ -318,8 +314,8 @@ class IFVGSniperScanner:
                 opened_at=event_time,
                 risk_percent=1.0,
                 risk_reward=FINAL_RR,
-                method=method,
-                signal_sources=(source,),
+                method="IFVG_SNIPER",
+                signal_sources=("IFVG",),
                 tp1_fraction=TP1_FRACTION,
                 tp2_fraction=TP2_FRACTION,
             )
@@ -335,8 +331,8 @@ class IFVGSniperScanner:
             result = f"معامله دمو ثبت نشد: {exc}"
 
         self.notify(
-            f"🎯 سیگنال {'برگشت از OB H1' if source == 'OB_H1' else 'IFVG Sniper'} {side} | {symbol} | ۱۵ دقیقه\n"
-            f"فیلتر: {FILTER_MODE} | امتیاز OB: {float(signal.get('ob_score', 0)):.0f}/100\n"
+            f"🎯 سیگنال IFVG Sniper {side} | {symbol} | ۱۵ دقیقه\n"
+            f"فیلتر: {FILTER_MODE}\n"
             f"ورود: {entry:g}\n"
             f"حد ضرر (ATR × {SL_ATR_MULTIPLIER:g}): {stop:g}\n"
             f"TP1 (1R): {targets[0]:g} — ۴۰٪ حجم\n"
@@ -369,14 +365,6 @@ class IFVGSniperScanner:
                     continue
 
                 state = self._states.setdefault(symbol, SymbolState())
-                # Use only fully closed H1 candles for structure and OB confirmation.
-                h1_rows = self.market_data.fetch_ohlcv(symbol, "1h", 220)
-                h1_now = int(time.time() * 1000)
-                h1_candles = [
-                    item for item in _candles_from_ohlcv(h1_rows)
-                    if item.timestamp + 60 * 60 * 1000 <= h1_now
-                ]
-                bull_ob, bear_ob = detect_h1_order_blocks(h1_candles)
                 previous_close: float | None = None
                 rebuilding = state.last_bar is None
                 if not rebuilding:
@@ -395,57 +383,13 @@ class IFVGSniperScanner:
                     is_latest = index == len(new_candles) - 1
                     open_before = runtime.account.positions_for_symbol(symbol, open_only=True)
                     allow_entry = symbol in manual_symbols and is_latest and not open_before
-                    signal, current_atr = self._advance(
+                    signal, _ = self._advance(
                         symbol, candle, previous_close,
                         allow_entry=allow_entry,
                         simulate_historical=(rebuilding and not is_latest),
                     )
                     if not rebuilding or is_latest:
                         self._manage_positions(symbol, candle)
-
-                    # Pine nearOB gate: IFVG is allowed only beside a same-side H1 zone.
-                    if signal is not None:
-                        is_buy = signal["side"] == "BUY"
-                        matching_ob = bull_ob if is_buy else bear_ob
-                        distance = (
-                            zone_distance_atr(matching_ob, candle.close, current_atr)
-                            if matching_ob is not None and current_atr else None
-                        )
-                        if matching_ob is None or distance is None or distance > 0.50:
-                            signal = None
-                        else:
-                            signal["ob_score"] = matching_ob.score
-                            signal["method"] = "IFVG_SNIPER"
-
-                    # Independent first-retest route from a confirmed H1 OB.
-                    if signal is None and allow_entry and current_atr:
-                        pos = next((p for p, item in enumerate(candles)
-                                    if item.timestamp == candle.timestamp), -1)
-                        prior = candles[pos - 1] if pos > 0 else None
-                        retest_candidates = [
-                            zone for zone in (bull_ob, bear_ob)
-                            if zone is not None and not self._used_ob.get((symbol, zone.origin_time), False)
-                            and ob_retest_signal(zone, prior, candle)
-                        ]
-                        if retest_candidates:
-                            candidate_ob = max(retest_candidates, key=lambda zone: zone.score)
-                            direction = candidate_ob.direction
-                            side = "BUY" if direction == 1 else "SELL"
-                            boundary = candidate_ob.bottom if direction == 1 else candidate_ob.top
-                            stop = boundary - direction * max(current_atr * 0.05, 1e-12)
-                            risk = (candle.close - stop) * direction
-                            if risk > 0:
-                                signal = {
-                                    "side": side,
-                                    "entry": candle.close,
-                                    "stop": stop,
-                                    "risk": risk,
-                                    "atr": current_atr,
-                                    "ob_score": candidate_ob.score,
-                                    "method": "OB_H1_RETEST",
-                                }
-                                self._used_ob[(symbol, candidate_ob.origin_time)] = True
-
                     if signal is not None:
                         self._open_signal(symbol, signal, candle)
                         signals += 1
