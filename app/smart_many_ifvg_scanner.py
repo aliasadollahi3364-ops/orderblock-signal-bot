@@ -641,6 +641,7 @@ class IFVGH1OBScanner:
             "tp2": entry+direction*risk*TP_RR[1],
             "tp3": entry+direction*risk*TP_RR[2],
             "source": buy_source if direction == 1 else sell_source,
+            "ob_score": ob.bull_score if direction == 1 else ob.bear_score,
         }
 
     def _manage(self, symbol: str, candle: Candle, when: str) -> None:
@@ -769,6 +770,7 @@ class IFVGH1OBScanner:
             "symbol": symbol, "side": "BUY" if s["direction"] == 1 else "SELL",
             "entry": s["entry"], "stop": s["stop"], "tp1": s["tp1"],
             "tp2": s["tp2"], "tp3": s["tp3"], "source": s["source"],
+            "ob_score": s.get("ob_score"),
             "timeframe": TIMEFRAME, "time": when, "demo_registered": registered,
         }
         if self.notify_signal:
