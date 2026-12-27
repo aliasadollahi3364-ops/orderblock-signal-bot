@@ -32,7 +32,7 @@ def test_scanner_is_fixed_to_confirmed_15m():
         IFVGH1OBScanner(object(),timeframe="5m")
 
 
-def test_uploaded_pine_defaults_are_preserved():
+def test_botkeep_risk_defaults_are_preserved():
     assert FILTER_MODE=="متعادل"
     assert METHOD=="IFVG_H1_OB"
     assert SL_MULTIPLIER==1.5
@@ -293,5 +293,5 @@ def test_bos_selects_highest_scored_opposing_candle_not_nearest(monkeypatch):
     })
     state = OBState(swing_high=110.0)
     _update_ob(state, history, [1.0]*len(history), 39)
-    assert state.pb_bar == 35
-    assert state.pb_score is not None and state.pb_score >= 60
+    assert state.bull_start == history[35].timestamp
+    assert state.bull_score is not None and state.bull_score >= 60
