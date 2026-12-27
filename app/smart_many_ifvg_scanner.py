@@ -35,7 +35,10 @@ OB_MIN_DISPLACEMENT = 0.8
 NEAR_OB, NEAR_DISTANCE = True, 0.50
 USE_RSI, RSI_LENGTH, RSI_BUY_MAX, RSI_SELL_MIN = True, 14, 75.0, 25.0
 USE_ADX, ADX_LENGTH, ADX_MINIMUM = True, 14, 20.0
-ATR_LENGTH, SL_MULTIPLIER = 14, 1.5
+ATR_LENGTH = 14
+# Stop settings copied from IFVG Sniper 2.txt (Pine defaults).
+SL_MODE = "خودکار"
+SL_PIVOT_LENGTH, SL_LOOKBACK, SL_BUFFER_TICKS = 5, 20, 5
 TP_RR = (1.0, 2.0, 5.0)
 TP1_FRACTION, TP2_FRACTION = 0.40, 0.30
 MOVE_BE, MOVE_TP1 = True, True
@@ -639,15 +642,57 @@ class IFVGH1OBScanner:
             return None
         direction = 1 if buy_signal else -1
         entry = candle.close
-        risk = safe_atr*SL_MULTIPLIER
-        stop = entry-risk if direction == 1 else entry+risk
+
+        # Match Pine's structural stop: valid H1 OB edge first in Auto/OB
+        # mode; otherwise last confirmed 15m swing, then rolling 20-bar extreme.
+        tick_size = max(entry * 1e-8, 1e-12)
+        try:
+            markets = getattr(self.market_data, "_markets", None) or self.market_data.load_markets()
+            market = markets.get(getattr(self, "_active_symbol", ""))
+            if market is not None and hasattr(self.market_data, "_market_tick_size"):
+                tick_size = max(float(self.market_data._market_tick_size(market, entry)), 1e-12)
+        except Exception:
+            log.debug("Could not resolve exchange tick size; using conservative fallback", exc_info=True)
+
+        swing_high = swing_low = None
+        pivot_len = SL_PIVOT_LENGTH
+        last_confirmable = idx - pivot_len
+        for pivot_idx in range(pivot_len, last_confirmable + 1):
+            window = bars[pivot_idx-pivot_len:pivot_idx+pivot_len+1]
+            pivot = bars[pivot_idx]
+            if len(window) != pivot_len*2+1:
+                continue
+            if pivot.high == max(x.high for x in window):
+                swing_high = pivot.high
+            if pivot.low == min(x.low for x in window):
+                swing_low = pivot.low
+
+        recent = bars[max(0, idx-SL_LOOKBACK+1):idx+1]
+        recent_high = max(x.high for x in recent)
+        recent_low = min(x.low for x in recent)
+        if direction == 1:
+            swing_sl = swing_low if swing_low is not None and swing_low < entry else recent_low
+            ob_sl = ob.bull_bot
+            ob_valid = ob_sl is not None and ob_sl < entry
+        else:
+            swing_sl = swing_high if swing_high is not None and swing_high > entry else recent_high
+            ob_sl = ob.bear_top
+            ob_valid = ob_sl is not None and ob_sl > entry
+
+        use_ob_stop = SL_MODE != "سقف/کف" and ob_valid
+        sl_base = ob_sl if use_ob_stop else swing_sl
+        raw_stop = sl_base - direction * SL_BUFFER_TICKS * tick_size
+        risk = max((entry - raw_stop) * direction, tick_size)
+        stop = entry - direction * risk
         return {
             "direction": direction, "entry": entry, "stop": stop,
+            "risk": risk,
             "tp1": entry+direction*risk*TP_RR[0],
             "tp2": entry+direction*risk*TP_RR[1],
             "tp3": entry+direction*risk*TP_RR[2],
             "source": buy_source if direction == 1 else sell_source,
             "ob_score": ob.bull_score if direction == 1 else ob.bear_score,
+            "stop_basis": "H1_OB" if use_ob_stop else "SWING",
         }
 
     def _manage(self, symbol: str, candle: Candle, when: str) -> None:
@@ -866,6 +911,7 @@ class IFVGH1OBScanner:
                             ema_value = _ema_filter_value(ema_rows, candle.timestamp, EMA_TIMEFRAME, EMA_LENGTH)
                         except (TypeError, ValueError, IndexError):
                             log.exception("EMA calculation failed for %s", symbol)
+                    self._active_symbol = symbol
                     signal = self._signal_on_bar(
                         state, idx, confirmed_ob, allow_signal, atrs, rsi_values, adx_values,
                         ema_value=ema_value,
