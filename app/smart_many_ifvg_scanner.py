@@ -821,7 +821,7 @@ class IFVGH1OBScanner:
             "symbol": symbol, "side": "BUY" if s["direction"] == 1 else "SELL",
             "entry": s["entry"], "stop": s["stop"], "tp1": s["tp1"],
             "tp2": s["tp2"], "tp3": s["tp3"], "source": s["source"],
-            "ob_score": s.get("ob_score"),
+            "ob_score": s.get("ob_score"), "stop_basis": s.get("stop_basis", "PINE_STRUCTURAL"),
             "timeframe": TIMEFRAME, "time": when, "demo_registered": registered,
         }
         if self.notify_signal:
