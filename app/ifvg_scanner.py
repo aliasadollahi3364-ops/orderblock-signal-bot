@@ -296,6 +296,8 @@ class IFVGSniperScanner:
         side = str(signal["side"])
         entry = float(signal["entry"])
         stop = float(signal["stop"])
+        method = str(signal.get("method", "IFVG_SNIPER"))
+        source = "OB_H1" if method == "OB_H1_RETEST" else "IFVG"
         direction = 1.0 if side == "BUY" else -1.0
         event_time = datetime.fromtimestamp(
             (candle.timestamp + self.timeframe_ms) / 1000, timezone.utc
@@ -316,8 +318,8 @@ class IFVGSniperScanner:
                 opened_at=event_time,
                 risk_percent=1.0,
                 risk_reward=FINAL_RR,
-                method="IFVG_SNIPER",
-                signal_sources=("IFVG",),
+                method=method,
+                signal_sources=(source,),
                 tp1_fraction=TP1_FRACTION,
                 tp2_fraction=TP2_FRACTION,
             )
@@ -333,8 +335,8 @@ class IFVGSniperScanner:
             result = f"معامله دمو ثبت نشد: {exc}"
 
         self.notify(
-            f"🎯 سیگنال IFVG Sniper {side} | {symbol} | ۱۵ دقیقه\n"
-            f"فیلتر: {FILTER_MODE}\n"
+            f"🎯 سیگنال {'برگشت از OB H1' if source == 'OB_H1' else 'IFVG Sniper'} {side} | {symbol} | ۱۵ دقیقه\n"
+            f"فیلتر: {FILTER_MODE} | امتیاز OB: {float(signal.get('ob_score', 0)):.0f}/100\n"
             f"ورود: {entry:g}\n"
             f"حد ضرر (ATR × {SL_ATR_MULTIPLIER:g}): {stop:g}\n"
             f"TP1 (1R): {targets[0]:g} — ۴۰٪ حجم\n"
