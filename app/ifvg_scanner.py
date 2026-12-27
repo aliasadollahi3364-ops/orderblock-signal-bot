@@ -395,13 +395,57 @@ class IFVGSniperScanner:
                     is_latest = index == len(new_candles) - 1
                     open_before = runtime.account.positions_for_symbol(symbol, open_only=True)
                     allow_entry = symbol in manual_symbols and is_latest and not open_before
-                    signal, _ = self._advance(
+                    signal, current_atr = self._advance(
                         symbol, candle, previous_close,
                         allow_entry=allow_entry,
                         simulate_historical=(rebuilding and not is_latest),
                     )
                     if not rebuilding or is_latest:
                         self._manage_positions(symbol, candle)
+
+                    # Pine nearOB gate: IFVG is allowed only beside a same-side H1 zone.
+                    if signal is not None:
+                        is_buy = signal["side"] == "BUY"
+                        matching_ob = bull_ob if is_buy else bear_ob
+                        distance = (
+                            zone_distance_atr(matching_ob, candle.close, current_atr)
+                            if matching_ob is not None and current_atr else None
+                        )
+                        if matching_ob is None or distance is None or distance > 0.50:
+                            signal = None
+                        else:
+                            signal["ob_score"] = matching_ob.score
+                            signal["method"] = "IFVG_SNIPER"
+
+                    # Independent first-retest route from a confirmed H1 OB.
+                    if signal is None and allow_entry and current_atr:
+                        pos = next((p for p, item in enumerate(candles)
+                                    if item.timestamp == candle.timestamp), -1)
+                        prior = candles[pos - 1] if pos > 0 else None
+                        retest_candidates = [
+                            zone for zone in (bull_ob, bear_ob)
+                            if zone is not None and not self._used_ob.get((symbol, zone.origin_time), False)
+                            and ob_retest_signal(zone, prior, candle)
+                        ]
+                        if retest_candidates:
+                            candidate_ob = max(retest_candidates, key=lambda zone: zone.score)
+                            direction = candidate_ob.direction
+                            side = "BUY" if direction == 1 else "SELL"
+                            boundary = candidate_ob.bottom if direction == 1 else candidate_ob.top
+                            stop = boundary - direction * max(current_atr * 0.05, 1e-12)
+                            risk = (candle.close - stop) * direction
+                            if risk > 0:
+                                signal = {
+                                    "side": side,
+                                    "entry": candle.close,
+                                    "stop": stop,
+                                    "risk": risk,
+                                    "atr": current_atr,
+                                    "ob_score": candidate_ob.score,
+                                    "method": "OB_H1_RETEST",
+                                }
+                                self._used_ob[(symbol, candidate_ob.origin_time)] = True
+
                     if signal is not None:
                         self._open_signal(symbol, signal, candle)
                         signals += 1
