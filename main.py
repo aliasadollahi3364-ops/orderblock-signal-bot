@@ -130,8 +130,12 @@ async def run_crypto_scanner(settings: Settings) -> None:
         status = ("ثبت در حساب دمو انجام شد؛ معاملات واقعی خاموش"
                   if signal.get("demo_registered") else
                   "معامله دمو ثبت نشد؛ معاملات واقعی خاموش")
+        ob_score = signal.get("ob_score")
+        ob_score_line = (f"امتیاز کیفیت اردربلاک H1: {float(ob_score):.0f}/100\n"
+                         if isinstance(ob_score, (int, float)) else "")
         extra = (f"روش: {signal.get('source', 'TT_IFVG')} | تایم‌فریم: {signal.get('timeframe', '15m')}\n"
-                 f"زمان: {signal.get('time', 'نامشخص')}\n{status}")
+                 + ob_score_line
+                 + f"زمان: {signal.get('time', 'نامشخص')}\n{status}")
         usd_message, toman_message = format_signal_messages(
             signal["symbol"], signal["side"], signal["entry"], signal["stop"],
             signal["tp1"], signal["tp2"], signal["tp3"], rate, extra,
