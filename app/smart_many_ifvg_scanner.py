@@ -387,8 +387,11 @@ def _update_ob(state: OBState, h1: list[Candle], atrs: list[float], idx: int) ->
     atr = atrs[idx]
     if state.pb_time is not None and state.pb_bar is not None and state.pb_break is not None:
         d = idx-state.pb_bar
-        strong = any(h1[k].close-h1[k].open >= atr*OB_MIN_DISPLACEMENT
-                     for k in range(state.pb_bar+1, idx+1)) if math.isfinite(atr) else False
+        strong = any(
+            math.isfinite(atrs[k]) and atrs[k] > 0
+            and h1[k].close-h1[k].open >= atrs[k]*OB_MIN_DISPLACEMENT
+            for k in range(state.pb_bar+1, idx+1)
+        )
         gap = not need_fvg
         if need_fvg and d >= 2:
             gap = any(h1[k].low > h1[k-2].high for k in range(state.pb_bar+2, idx+1))
@@ -407,8 +410,11 @@ def _update_ob(state: OBState, h1: list[Candle], atrs: list[float], idx: int) ->
 
     if state.ps_time is not None and state.ps_bar is not None and state.ps_break is not None:
         d = idx-state.ps_bar
-        strong = any(h1[k].open-h1[k].close >= atr*OB_MIN_DISPLACEMENT
-                     for k in range(state.ps_bar+1, idx+1)) if math.isfinite(atr) else False
+        strong = any(
+            math.isfinite(atrs[k]) and atrs[k] > 0
+            and h1[k].open-h1[k].close >= atrs[k]*OB_MIN_DISPLACEMENT
+            for k in range(state.ps_bar+1, idx+1)
+        )
         gap = not need_fvg
         if need_fvg and d >= 2:
             gap = any(h1[k].high < h1[k-2].low for k in range(state.ps_bar+2, idx+1))
