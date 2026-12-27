@@ -7,7 +7,7 @@ from app.runtime import runtime
 from app.strategy_pine_v6 import Candle
 from app.storage import SQLiteStore
 from app.smart_many_ifvg_scanner import (
-    FILTER_MODE, METHOD, TIMEFRAME, TP_RR, SL_MULTIPLIER,
+    FILTER_MODE, METHOD, TIMEFRAME, TP_RR, TP1_FRACTION, TP2_FRACTION, SL_MULTIPLIER,
     FVG, OBState, SymbolState, IFVGH1OBScanner, _atr, _confirmed_h1,
     _dmi, _quality, _rsi, _update_ob, _ema_filter_value, _ccxt_timeframe,
 )
@@ -37,6 +37,8 @@ def test_uploaded_pine_defaults_are_preserved():
     assert METHOD=="IFVG_H1_OB"
     assert SL_MULTIPLIER==1.5
     assert TP_RR==(1.0,2.0,5.0)
+    assert TP1_FRACTION == pytest.approx(0.40)
+    assert TP2_FRACTION == pytest.approx(0.30)
     assert _quality("متعادل")== (0.25,0.50,0.60,0.05)
     assert _quality("سخت‌گیرانه")== (0.40,0.60,0.85,0.10)
 
@@ -127,7 +129,7 @@ def test_h1_order_block_retest_generates_buy_after_touch_and_rejection():
     history[-2] = Candle(history[-2].timestamp, 102.0, 103.0, 100.5, 101.0, 1000)
     history[-1] = Candle(history[-1].timestamp, 100.5, 104.0, 100.2, 103.0, 1000)
     state = SymbolState(bars=history)
-    ob = OBState(bull_top=102.0, bull_bot=100.0, bull_start=12345, bull_age=2)
+    ob = OBState(bull_top=102.0, bull_bot=100.0, bull_start=12345, bull_age=2, bull_score=87.0)
     atrs = [1.0] * len(history)
     rsi_values = [50.0] * len(history)
     adx_values = [30.0] * len(history)
@@ -144,6 +146,7 @@ def test_h1_order_block_retest_generates_buy_after_touch_and_rejection():
     assert second is not None
     assert second["direction"] == 1
     assert second["source"] == "H1 ORDER BLOCK RETEST"
+    assert second["ob_score"] == pytest.approx(87.0)
     assert not state.bull_touched
 
 
