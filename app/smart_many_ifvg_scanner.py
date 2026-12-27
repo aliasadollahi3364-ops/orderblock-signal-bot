@@ -36,7 +36,7 @@ NEAR_OB, NEAR_DISTANCE = True, 0.50
 USE_RSI, RSI_LENGTH, RSI_BUY_MAX, RSI_SELL_MIN = True, 14, 75.0, 25.0
 USE_ADX, ADX_LENGTH, ADX_MINIMUM = True, 14, 20.0
 ATR_LENGTH, SL_MULTIPLIER = 14, 1.5
-TP_RR = (1.0, 2.0, 3.0)
+TP_RR = (1.0, 2.0, 5.0)
 TP1_FRACTION, TP2_FRACTION = 0.33, 0.33
 MOVE_BE, MOVE_TP1 = True, True
 WICK_RATIO = max(1.0, float(os.getenv("BOTKEEP_IFVG_WICK_RATIO", "2.0")))
@@ -51,8 +51,8 @@ USE_RETEST = os.getenv("BOTKEEP_IFVG_USE_OB_RETEST", "true").lower() == "true"
 USE_EMA = os.getenv("BOTKEEP_IFVG_USE_EMA", "false").lower() == "true"
 EMA_LENGTH = max(1, int(os.getenv("BOTKEEP_IFVG_EMA_LENGTH", "200")))
 EMA_TIMEFRAME = os.getenv("BOTKEEP_IFVG_EMA_TIMEFRAME", "60")
-TP1_FRACTION = min(0.98, max(0.01, float(os.getenv("BOTKEEP_IFVG_TP1_PERCENT", "33")) / 100))
-TP2_FRACTION = min(0.98, max(0.01, float(os.getenv("BOTKEEP_IFVG_TP2_PERCENT", "33")) / 100))
+TP1_FRACTION = min(0.98, max(0.01, float(os.getenv("BOTKEEP_IFVG_TP1_PERCENT", "40")) / 100))
+TP2_FRACTION = min(0.98, max(0.01, float(os.getenv("BOTKEEP_IFVG_TP2_PERCENT", "30")) / 100))
 
 
 def _rma(values: list[float], length: int) -> list[float]:
@@ -668,7 +668,7 @@ class IFVGH1OBScanner:
             position.tp1_done = True
             if MOVE_BE:
                 position.stop = position.entry
-            self.notify(f"🎯 TP1 فعال شد | {symbol}\\nقیمت: {position.tp1:g}\\n۳۳٪ حجم بسته شد؛ استاپ: {position.stop:g}")
+            self.notify(f"🎯 TP1 فعال شد | {symbol}\\nقیمت: {position.tp1:g}\\n{TP1_FRACTION*100:.0f}٪ حجم بسته شد؛ استاپ: {position.stop:g}")
             moved_stop_hit = candle.low <= position.stop if long_side else candle.high >= position.stop
             if moved_stop_hit:
                 runtime.account._close_fraction(position, 1.0, position.stop)
@@ -682,7 +682,7 @@ class IFVGH1OBScanner:
             position.tp2_done = True
             if MOVE_TP1:
                 position.stop = position.tp1
-            self.notify(f"🎯 TP2 فعال شد | {symbol}\\nقیمت: {position.tp2:g}\\n۳۳٪ دیگر بسته شد؛ استاپ: {position.stop:g}")
+            self.notify(f"🎯 TP2 فعال شد | {symbol}\\nقیمت: {position.tp2:g}\\n{TP2_FRACTION*100:.0f}٪ دیگر بسته شد؛ استاپ: {position.stop:g}")
             moved_stop_hit = candle.low <= position.stop if long_side else candle.high >= position.stop
             if moved_stop_hit:
                 runtime.account._close_fraction(position, 1.0, position.stop)
@@ -744,7 +744,7 @@ class IFVGH1OBScanner:
         try:
             pos = runtime.account.open_position(
                 symbol, side, entry, stop, opened_at=when,
-                risk_percent=risk_percent, risk_reward=3.0,
+                risk_percent=risk_percent, risk_reward=TP_RR[2],
                 method=METHOD, signal_sources=(METHOD,),
                 tp1_fraction=TP1_FRACTION, tp2_fraction=TP2_FRACTION,
             )
