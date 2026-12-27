@@ -243,6 +243,10 @@ class OBState:
     bear_start: int | None = None
     bull_age: int = 100000
     bear_age: int = 100000
+    bull_score: float | None = None
+    bear_score: float | None = None
+    pb_score: float | None = None
+    ps_score: float | None = None
     swing_high: float | None = None
     swing_low: float | None = None
     pb_top: float | None = None
@@ -285,12 +289,16 @@ def _quality(mode: str):
 
 
 def _update_ob(state: OBState, h1: list[Candle], atrs: list[float], idx: int) -> None:
-    """Build confirmed H1 OBs using the uploaded Pine candidate/validation rules."""
+    """Build confirmed H1 OBs and rank every opposing-candle candidate (0-100)."""
     c = h1[idx]
     switches = runtime.ifvg_settings
     need_fvg = switches.get("ob_need_fvg", OB_NEED_FVG)
     need_sweep = switches.get("ob_need_sweep", OB_NEED_SWEEP)
     sweep_lookback = max(3, min(50, int(switches.get("sweep_lookback", SWEEP_LOOKBACK))))
+    min_score = max(0.0, min(100.0, float(switches.get("ob_min_score", 60))))
+    score_volume = switches.get("ob_score_volume", True)
+    score_sweep = switches.get("ob_score_sweep", True)
+
     ph_idx = idx - PIVOT_LENGTH
     if ph_idx >= PIVOT_LENGTH and ph_idx + PIVOT_LENGTH < len(h1):
         window = h1[ph_idx-PIVOT_LENGTH:ph_idx+PIVOT_LENGTH+1]
@@ -305,41 +313,80 @@ def _update_ob(state: OBState, h1: list[Candle], atrs: list[float], idx: int) ->
     bull_break = state.swing_high is not None and c.close > state.swing_high
     bear_break = state.swing_low is not None and c.close < state.swing_low
 
+    def rank_candidate(source_idx: int, offset: int, direction: int, broken_level: float):
+        source = h1[source_idx]
+        atr_source = atrs[source_idx]
+        atr_break = atrs[idx]
+        if not math.isfinite(atr_source) or atr_source <= 0 or not math.isfinite(atr_break) or atr_break <= 0:
+            return None
+        candle_range = max(source.high-source.low, 1e-12)
+        body_ratio = abs(source.close-source.open)/candle_range
+        zone_atr = candle_range/atr_source
+        recency_score = max(0.0, 1.0-(offset-1)/max(OB_SEARCH, 1))
+        body_score = min(body_ratio/0.60, 1.0)
+        zone_score = 1.0-min(zone_atr/2.0, 1.0)
+        volume_window = h1[max(0, source_idx-19):source_idx+1]
+        avg_volume = sum(x.volume for x in volume_window)/len(volume_window) if volume_window else 0.0
+        volume_ratio = source.volume/avg_volume if avg_volume > 0 else 1.0
+        volume_score = min(volume_ratio/2.0, 1.0) if score_volume else 0.5
+        break_strength = max(
+            ((c.close-broken_level) if direction == 1 else (broken_level-c.close))/atr_break,
+            0.0,
+        )
+        break_score = min(break_strength/1.5, 1.0)
+        later = h1[source_idx+1:min(idx+1, source_idx+sweep_lookback+1)]
+        if direction == 1:
+            swept = bool(later) and source.low < min(x.low for x in later)
+        else:
+            swept = bool(later) and source.high > max(x.high for x in later)
+        sweep_score = (1.0 if swept else 0.0) if score_sweep else 0.5
+        if need_sweep and not swept:
+            return None
+        score = (
+            20.0*body_score + 20.0*zone_score + 15.0*recency_score
+            + 15.0*volume_score + 15.0*break_score + 15.0*sweep_score
+        )
+        return score
+
     if bull_break:
+        broken_level = state.swing_high
         state.swing_high = None
-        found = next((j for j in range(1, min(OB_SEARCH, idx) + 1)
-                      if h1[idx-j].close < h1[idx-j].open), None)
-        if found is not None:
-            swept = not need_sweep
-            if need_sweep and idx-found-2 >= 0:
-                prev_low = h1[idx-found-2].low
-                for k in range(found+2, found+1+sweep_lookback+1):
-                    if idx-k >= 0:
-                        prev_low = min(prev_low, h1[idx-k].low)
-                swept = min(h1[idx-found].low, h1[idx-found-1].low) < prev_low
-            if swept:
-                state.pb_top, state.pb_bot = h1[idx-found].open, h1[idx-found].low
-                state.pb_time, state.pb_bar, state.pb_break = h1[idx-found].timestamp, idx-found, idx
+        best_idx, best_score = None, -1.0
+        for offset in range(1, min(OB_SEARCH, idx)+1):
+            source_idx = idx-offset
+            source = h1[source_idx]
+            if source.close >= source.open:
+                continue
+            score = rank_candidate(source_idx, offset, 1, broken_level)
+            if score is not None and score > best_score:
+                best_idx, best_score = source_idx, score
+        if best_idx is not None and best_score >= min_score:
+            source = h1[best_idx]
+            state.pb_top, state.pb_bot = source.open, source.low
+            state.pb_time, state.pb_bar, state.pb_break = source.timestamp, best_idx, idx
+            state.pb_score = best_score
 
     if bear_break:
+        broken_level = state.swing_low
         state.swing_low = None
-        found = next((j for j in range(1, min(OB_SEARCH, idx) + 1)
-                      if h1[idx-j].close > h1[idx-j].open), None)
-        if found is not None:
-            swept = not need_sweep
-            if need_sweep and idx-found-2 >= 0:
-                prev_high = h1[idx-found-2].high
-                for k in range(found+2, found+1+sweep_lookback+1):
-                    if idx-k >= 0:
-                        prev_high = max(prev_high, h1[idx-k].high)
-                swept = max(h1[idx-found].high, h1[idx-found-1].high) > prev_high
-            if swept:
-                state.ps_top, state.ps_bot = h1[idx-found].high, h1[idx-found].open
-                state.ps_time, state.ps_bar, state.ps_break = h1[idx-found].timestamp, idx-found, idx
+        best_idx, best_score = None, -1.0
+        for offset in range(1, min(OB_SEARCH, idx)+1):
+            source_idx = idx-offset
+            source = h1[source_idx]
+            if source.close <= source.open:
+                continue
+            score = rank_candidate(source_idx, offset, -1, broken_level)
+            if score is not None and score > best_score:
+                best_idx, best_score = source_idx, score
+        if best_idx is not None and best_score >= min_score:
+            source = h1[best_idx]
+            state.ps_top, state.ps_bot = source.high, source.open
+            state.ps_time, state.ps_bar, state.ps_break = source.timestamp, best_idx, idx
+            state.ps_score = best_score
 
     atr = atrs[idx]
     if state.pb_time is not None and state.pb_bar is not None and state.pb_break is not None:
-        d = idx - state.pb_bar
+        d = idx-state.pb_bar
         strong = any(h1[k].close-h1[k].open >= atr*OB_MIN_DISPLACEMENT
                      for k in range(state.pb_bar+1, idx+1)) if math.isfinite(atr) else False
         gap = not need_fvg
@@ -347,15 +394,19 @@ def _update_ob(state: OBState, h1: list[Candle], atrs: list[float], idx: int) ->
             gap = any(h1[k].low > h1[k-2].high for k in range(state.pb_bar+2, idx+1))
         if c.close < state.pb_bot:
             state.pb_time = state.pb_bar = state.pb_break = None
+            state.pb_score = None
         elif strong and gap:
             state.bull_top, state.bull_bot = state.pb_top, state.pb_bot
             state.bull_start, state.bull_age = state.pb_time, 0
+            state.bull_score = state.pb_score
             state.pb_time = state.pb_bar = state.pb_break = None
+            state.pb_score = None
         elif idx-state.pb_break >= 2:
             state.pb_time = state.pb_bar = state.pb_break = None
+            state.pb_score = None
 
     if state.ps_time is not None and state.ps_bar is not None and state.ps_break is not None:
-        d = idx - state.ps_bar
+        d = idx-state.ps_bar
         strong = any(h1[k].open-h1[k].close >= atr*OB_MIN_DISPLACEMENT
                      for k in range(state.ps_bar+1, idx+1)) if math.isfinite(atr) else False
         gap = not need_fvg
@@ -363,23 +414,31 @@ def _update_ob(state: OBState, h1: list[Candle], atrs: list[float], idx: int) ->
             gap = any(h1[k].high < h1[k-2].low for k in range(state.ps_bar+2, idx+1))
         if c.close > state.ps_top:
             state.ps_time = state.ps_bar = state.ps_break = None
+            state.ps_score = None
         elif strong and gap:
             state.bear_top, state.bear_bot = state.ps_top, state.ps_bot
             state.bear_start, state.bear_age = state.ps_time, 0
+            state.bear_score = state.ps_score
             state.ps_time = state.ps_bar = state.ps_break = None
+            state.ps_score = None
         elif idx-state.ps_break >= 2:
             state.ps_time = state.ps_bar = state.ps_break = None
+            state.ps_score = None
 
     if state.bull_bot is not None and c.close < state.bull_bot:
         state.bull_top = state.bull_bot = state.bull_start = None
+        state.bull_score = None
         state.bull_age = 100000
     if state.bear_top is not None and c.close > state.bear_top:
         state.bear_top = state.bear_bot = state.bear_start = None
+        state.bear_score = None
         state.bear_age = 100000
     if state.bull_age > OB_MAX_AGE:
         state.bull_top = state.bull_bot = state.bull_start = None
+        state.bull_score = None
     if state.bear_age > OB_MAX_AGE:
         state.bear_top = state.bear_bot = state.bear_start = None
+        state.bear_score = None
 
 
 class IFVGH1OBScanner:
