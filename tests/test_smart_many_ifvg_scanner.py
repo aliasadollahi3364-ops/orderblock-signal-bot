@@ -36,7 +36,7 @@ def test_uploaded_pine_defaults_are_preserved():
     assert FILTER_MODE=="متعادل"
     assert METHOD=="IFVG_H1_OB"
     assert SL_MULTIPLIER==1.5
-    assert TP_RR==(1.0,2.0,3.0)
+    assert TP_RR==(1.0,2.0,5.0)
     assert _quality("متعادل")== (0.25,0.50,0.60,0.05)
     assert _quality("سخت‌گیرانه")== (0.40,0.60,0.85,0.10)
 
@@ -271,3 +271,24 @@ def test_ifvg_diagnostics_count_inversion_and_missing_near_ob(monkeypatch):
     assert diagnostics["atr_ready"] == 1
     assert diagnostics["ifvg_inversions"] == 1
     assert diagnostics["ifvg_distance_rejected"] == 1
+
+
+def test_bos_selects_highest_scored_opposing_candle_not_nearest(monkeypatch):
+    history = [
+        Candle(i*3_600_000, 100.0, 101.0, 99.0, 100.0, 100.0)
+        for i in range(40)
+    ]
+    # Recent candidate: weak body and oversized zone.
+    history[38] = Candle(38*3_600_000, 101.0, 101.1, 99.1, 100.9, 100.0)
+    # Older candidate: strong body, compact zone and high relative volume.
+    history[35] = Candle(35*3_600_000, 100.20, 100.22, 100.02, 100.02, 2000.0)
+    # Confirmed close through the previously identified swing high.
+    history[39] = Candle(39*3_600_000, 110.5, 112.5, 110.2, 112.0, 1000.0)
+    monkeypatch.setattr("app.smart_many_ifvg_scanner.runtime.ifvg_settings", {
+        **runtime.ifvg_settings, "ob_score_volume": True, "ob_score_sweep": False,
+        "ob_need_sweep": False, "ob_need_fvg": True, "ob_min_score": 60,
+    })
+    state = OBState(swing_high=110.0)
+    _update_ob(state, history, [1.0]*len(history), 39)
+    assert state.pb_bar == 35
+    assert state.pb_score is not None and state.pb_score >= 60
