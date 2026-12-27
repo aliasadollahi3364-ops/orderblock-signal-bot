@@ -369,6 +369,14 @@ class IFVGSniperScanner:
                     continue
 
                 state = self._states.setdefault(symbol, SymbolState())
+                # Use only fully closed H1 candles for structure and OB confirmation.
+                h1_rows = self.market_data.fetch_ohlcv(symbol, "1h", 220)
+                h1_now = int(time.time() * 1000)
+                h1_candles = [
+                    item for item in _candles_from_ohlcv(h1_rows)
+                    if item.timestamp + 60 * 60 * 1000 <= h1_now
+                ]
+                bull_ob, bear_ob = detect_h1_order_blocks(h1_candles)
                 previous_close: float | None = None
                 rebuilding = state.last_bar is None
                 if not rebuilding:
