@@ -7,7 +7,7 @@ from app.runtime import runtime
 from app.strategy_pine_v6 import Candle
 from app.storage import SQLiteStore
 from app.smart_many_ifvg_scanner import (
-    FILTER_MODE, METHOD, TIMEFRAME, TP_RR, TP1_FRACTION, TP2_FRACTION, SL_MULTIPLIER,
+    FILTER_MODE, METHOD, TIMEFRAME, TP_RR, TP1_FRACTION, TP2_FRACTION, SL_MODE, SL_PIVOT_LENGTH, SL_LOOKBACK, SL_BUFFER_TICKS,
     FVG, OBState, SymbolState, IFVGH1OBScanner, _atr, _confirmed_h1,
     _dmi, _quality, _rsi, _update_ob, _ema_filter_value, _ccxt_timeframe,
 )
@@ -35,7 +35,8 @@ def test_scanner_is_fixed_to_confirmed_15m():
 def test_botkeep_risk_defaults_are_preserved():
     assert FILTER_MODE=="متعادل"
     assert METHOD=="IFVG_H1_OB"
-    assert SL_MULTIPLIER==1.5
+    assert SL_MODE == "خودکار"
+    assert (SL_PIVOT_LENGTH, SL_LOOKBACK, SL_BUFFER_TICKS) == (5, 20, 5)
     assert TP_RR==(1.0,2.0,5.0)
     assert TP1_FRACTION == pytest.approx(0.40)
     assert TP2_FRACTION == pytest.approx(0.30)
