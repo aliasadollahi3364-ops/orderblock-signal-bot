@@ -133,7 +133,10 @@ async def run_crypto_scanner(settings: Settings) -> None:
         ob_score = signal.get("ob_score")
         ob_score_line = (f"امتیاز کیفیت اردربلاک H1: {float(ob_score):.0f}/100\n"
                          if isinstance(ob_score, (int, float)) else "")
+        stop_basis = "لبه اردربلاک H1" if signal.get("stop_basis") == "H1_OB" else "سقف/کف تأییدشده"
+        stop_line = f"مبنای استاپ: {stop_basis}\n"
         extra = (f"روش: {signal.get('source', 'TT_IFVG')} | تایم‌فریم: {signal.get('timeframe', '15m')}\n"
+                 + stop_line
                  + ob_score_line
                  + f"زمان: {signal.get('time', 'نامشخص')}\n{status}")
         usd_message, toman_message = format_signal_messages(
