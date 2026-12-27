@@ -544,7 +544,8 @@ async def ifvg_filter_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     data = (query.data or "").split(":", 1)
     key = data[1] if len(data) > 1 else "refresh"
     if key in IFVG_FILTER_LABELS:
-        runtime.ifvg_settings[key] = not bool(runtime.ifvg_settings.get(key, False))
+        default_on = key in {"ob_score_volume", "ob_score_sweep"}
+        runtime.ifvg_settings[key] = not bool(runtime.ifvg_settings.get(key, default_on))
         if runtime.storage is not None:
             runtime.storage.save_ifvg_settings(runtime.ifvg_settings)
     await query.edit_message_text(
