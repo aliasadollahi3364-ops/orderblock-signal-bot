@@ -210,6 +210,7 @@ async def run_crypto_scanner(settings: Settings) -> None:
                 notify=notify,
                 get_symbols=lambda: list(runtime.manual_symbols),
                 interval_seconds=int(os.getenv("BOTKEEP_YEK_KIMCHI_INTERVAL_SECONDS", "30")),
+                on_signal=scanner.open_kimchi_position,
             )
             logger.info("Yek Kimchi approximate alert engine configured; enabled=%s.", runtime.yek_kimchi_enabled)
             while True:
