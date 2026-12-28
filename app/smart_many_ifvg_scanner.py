@@ -703,8 +703,10 @@ class IFVGH1OBScanner:
         if not requested:
             log.info("Kimchi demo entry skipped; %s is not in the manual symbol list.", base)
             return False
+        already_notified = False
         try:
-            symbol = self.market_data.resolve_manual_symbol(requested).symbol
+            candidate = self.market_data.resolve_manual_symbol(requested)
+            symbol = candidate.symbol
             if runtime.account.get_open_position(symbol, "KIMCHI") is not None:
                 return False
             direction = -1 if float(item["gap_pct"]) >= 3.0 else 1 if float(item["gap_pct"]) <= -3.0 else 0
@@ -715,7 +717,6 @@ class IFVGH1OBScanner:
             day = datetime.now(timezone.utc).date().isoformat()
             identity = hashlib.sha256(f"KIMCHI|{symbol}|{direction}|{day}".encode("utf-8")).hexdigest()
             storage = runtime.storage
-            already_notified = False
             if storage is not None and hasattr(storage, "claim_signal_notification"):
                 already_notified = not storage.claim_signal_notification(identity, datetime.now(timezone.utc).isoformat())
                 if storage.signal_was_opened(identity):
@@ -756,7 +757,7 @@ class IFVGH1OBScanner:
                              if bar.timestamp // H1_MS == hour_of_previous_close), None)
             ob = OBState(**vars(ob_builder)) if h1_index is not None else OBState()
 
-            entry = float(self.market_data.resolve_manual_symbol(requested).last_price or candle.close)
+            entry = float(candidate.last_price or candle.close)
             if not math.isfinite(entry) or entry <= 0:
                 raise ValueError("قیمت ورود WEEX معتبر نیست.")
             tick_size = max(entry * 1e-8, 1e-12)
