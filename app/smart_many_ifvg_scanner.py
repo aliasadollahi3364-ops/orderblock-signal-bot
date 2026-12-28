@@ -695,8 +695,145 @@ class IFVGH1OBScanner:
             "stop_basis": "H1_OB" if use_ob_stop else "SWING",
         }
 
-    def _manage(self, symbol: str, candle: Candle, when: str) -> None:
-        position = runtime.account.get_open_position(symbol, METHOD)
+    def open_kimchi_position(self, item: dict[str, Any]) -> bool:
+        """Register a one-sided Kimchi signal in the same demo ledger and risk model."""
+        base = str(item.get("symbol", "")).split("/", 1)[0].upper()
+        requested = next((s for s in runtime.manual_symbols
+                          if str(s).upper().replace("/", "").replace(":USDT", "").replace("-", "").startswith(base)), None)
+        if not requested:
+            log.info("Kimchi demo entry skipped; %s is not in the manual symbol list.", base)
+            return False
+        try:
+            symbol = self.market_data.resolve_manual_symbol(requested).symbol
+            if runtime.account.get_open_position(symbol, "KIMCHI") is not None:
+                return False
+            direction = -1 if float(item["gap_pct"]) >= 3.0 else 1 if float(item["gap_pct"]) <= -3.0 else 0
+            if direction == 0:
+                return False
+
+            # One entry per symbol/direction per UTC day. The SQLite claim survives restarts.
+            day = datetime.now(timezone.utc).date().isoformat()
+            identity = hashlib.sha256(f"KIMCHI|{symbol}|{direction}|{day}".encode("utf-8")).hexdigest()
+            storage = runtime.storage
+            already_notified = False
+            if storage is not None and hasattr(storage, "claim_signal_notification"):
+                already_notified = not storage.claim_signal_notification(identity, datetime.now(timezone.utc).isoformat())
+                if storage.signal_was_opened(identity):
+                    return False
+
+            rows = self.market_data.fetch_ohlcv(symbol, TIMEFRAME, 600)
+            now_ms = int(time.time() * 1000)
+            candles = []
+            for row in rows:
+                if len(row) < 6:
+                    continue
+                ts = int(row[0])
+                if ts + TF_MS > now_ms:
+                    continue
+                o, h, low, close, volume = map(float, row[1:6])
+                if (not all(math.isfinite(x) for x in (o, h, low, close, volume))
+                        or min(o, h, low, close) <= 0 or volume < 0):
+                    continue
+                candles.append(Candle(ts, o, h, low, close, volume))
+            candles = sorted({x.timestamp: x for x in candles}.values(), key=lambda x: x.timestamp)
+            if len(candles) < 50:
+                raise ValueError("برای محاسبه استاپ ساختاری حداقل ۵۰ کندل بسته‌شده ۱۵ دقیقه‌ای لازم است.")
+
+            atrs = _atr(candles, ATR_LENGTH)
+            atr = atrs[-1]
+            if not math.isfinite(atr) or atr <= 0:
+                raise ValueError("ATR معتبر برای ساخت حد ضرر در دسترس نیست.")
+            h1 = _confirmed_h1(candles)
+            if len(h1) < 20:
+                raise ValueError("تاریخچه کافی کندل یک‌ساعته برای بررسی اردربلاک وجود ندارد.")
+            h1_atrs = _atr(h1, 14)
+            ob_builder = OBState()
+            for hidx in range(len(h1)):
+                _update_ob(ob_builder, h1, h1_atrs, hidx)
+            candle = candles[-1]
+            hour_of_previous_close = candle.timestamp // H1_MS - 1
+            h1_index = next((i for i, bar in enumerate(h1)
+                             if bar.timestamp // H1_MS == hour_of_previous_close), None)
+            ob = OBState(**vars(ob_builder)) if h1_index is not None else OBState()
+
+            entry = float(self.market_data.resolve_manual_symbol(requested).last_price or candle.close)
+            if not math.isfinite(entry) or entry <= 0:
+                raise ValueError("قیمت ورود WEEX معتبر نیست.")
+            tick_size = max(entry * 1e-8, 1e-12)
+            try:
+                markets = getattr(self.market_data, "_markets", None) or self.market_data.load_markets()
+                market = markets.get(symbol)
+                if market is not None and hasattr(self.market_data, "_market_tick_size"):
+                    tick_size = max(float(self.market_data._market_tick_size(market, entry)), 1e-12)
+            except Exception:
+                log.debug("Could not resolve WEEX tick size for Kimchi entry.", exc_info=True)
+
+            pivot_len = SL_PIVOT_LENGTH
+            swing_high = swing_low = None
+            last_confirmable = len(candles) - 1 - pivot_len
+            for pivot_idx in range(pivot_len, last_confirmable + 1):
+                window = candles[pivot_idx-pivot_len:pivot_idx+pivot_len+1]
+                pivot = candles[pivot_idx]
+                if len(window) != pivot_len * 2 + 1:
+                    continue
+                if pivot.high == max(x.high for x in window):
+                    swing_high = pivot.high
+                if pivot.low == min(x.low for x in window):
+                    swing_low = pivot.low
+            recent = candles[max(0, len(candles)-SL_LOOKBACK):]
+            recent_high = max(x.high for x in recent)
+            recent_low = min(x.low for x in recent)
+            if direction == 1:
+                swing_sl = swing_low if swing_low is not None and swing_low < entry else recent_low
+                ob_sl = ob.bull_bot
+                ob_valid = ob_sl is not None and ob_sl < entry
+            else:
+                swing_sl = swing_high if swing_high is not None and swing_high > entry else recent_high
+                ob_sl = ob.bear_top
+                ob_valid = ob_sl is not None and ob_sl > entry
+            use_ob_stop = SL_MODE != "سقف/کف" and ob_valid
+            sl_base = ob_sl if use_ob_stop else swing_sl
+            raw_stop = sl_base - direction * SL_BUFFER_TICKS * tick_size
+            risk = (entry - raw_stop) * direction
+            if not math.isfinite(risk) or risk <= tick_size:
+                raise ValueError("استاپ ساختاری در سمت معتبر ورود قرار نگرفت؛ معامله دمو رد شد.")
+            stop = entry - direction * risk
+            signal = {
+                "direction": direction, "entry": entry, "stop": stop,
+                "tp1": entry + direction * risk * TP_RR[0],
+                "tp2": entry + direction * risk * TP_RR[1],
+                "tp3": entry + direction * risk * TP_RR[2],
+            }
+            risk_percent = 10.0 * risk / entry
+            position = runtime.account.open_position(
+                symbol, Side.LONG if direction == 1 else Side.SHORT,
+                entry, stop, opened_at=datetime.now(timezone.utc).isoformat(),
+                risk_percent=risk_percent, risk_reward=TP_RR[2],
+                method="KIMCHI", signal_sources=("KIMCHI",),
+                tp1_fraction=TP1_FRACTION, tp2_fraction=TP2_FRACTION,
+            )
+            position.tp1, position.tp2, position.tp3 = signal["tp1"], signal["tp2"], signal["tp3"]
+            if storage is not None and hasattr(storage, "mark_signal_opened"):
+                storage.mark_signal_opened(identity)
+            runtime.signal_count += 1
+            runtime.persist_demo_state()
+            self.notify(
+                f"🌏 معامله دمو کیمچی ثبت شد | {symbol}\n"
+                f"جهت: {'LONG' if direction == 1 else 'SHORT'} | اختلاف: {float(item['gap_pct']):+.2f}%\n"
+                f"ورود WEEX: {entry:g}\nحد ضرر ساختاری: {stop:g}\n"
+                f"TP1: {position.tp1:g} | TP2: {position.tp2:g} | TP3: {position.tp3:g}\n"
+                f"مدیریت: {TP1_FRACTION*100:.0f}% در TP1، {TP2_FRACTION*100:.0f}% در TP2، باقی‌مانده در TP3؛ "
+                "پس از TP1 استاپ ورود و پس از TP2 استاپ TP1. فقط دمو."
+            )
+            return True
+        except Exception as exc:
+            log.warning("Kimchi demo entry skipped for %s: %s", base, exc)
+            if not already_notified:
+                self.notify(f"⚠️ سیگنال کیمچی {base} بود، اما معامله دمو ثبت نشد: {exc}")
+            return False
+
+    def _manage(self, symbol: str, candle: Candle, when: str, method: str = METHOD) -> None:
+        position = runtime.account.get_open_position(symbol, method)
         if position is None or position.closed or (position.opened_at and when <= position.opened_at):
             return
         long_side = position.side is Side.LONG
@@ -752,7 +889,7 @@ class IFVGH1OBScanner:
 
     def _closed(self, pos, when: str, exit_type: str, price: float):
         runtime.closed_trade_events.append({
-            "symbol": pos.symbol, "side": pos.side.value, "method": METHOD,
+            "symbol": pos.symbol, "side": pos.side.value, "method": pos.method,
             "type": "POSITION_CLOSED", "exit_type": exit_type, "entry": pos.entry,
             "price": price, "opened_at": pos.opened_at, "time": when,
             "realized_pnl": pos.realized_pnl,
@@ -837,7 +974,7 @@ class IFVGH1OBScanner:
 
     def scan_once(self) -> dict[str, int]:
         manual = list(dict.fromkeys(runtime.manual_symbols))
-        active_symbols = [p.symbol for p in runtime.account.open_positions if p.method == METHOD]
+        active_symbols = [p.symbol for p in runtime.account.open_positions if p.method in {METHOD, "KIMCHI"}]
         symbols = list(dict.fromkeys(manual + active_symbols))
         signals = errors = 0
         diagnostics: dict[str, int] = {
@@ -919,7 +1056,9 @@ class IFVGH1OBScanner:
                     )
                     when = datetime.fromtimestamp(
                         (candle.timestamp+TF_MS)/1000, timezone.utc).isoformat()
-                    self._manage(symbol, candle, when)
+                    for active_method in (METHOD, "KIMCHI"):
+                        if runtime.account.get_open_position(symbol, active_method) is not None:
+                            self._manage(symbol, candle, when, active_method)
                     if idx == len(candles)-1 and signal is not None and allow_signal:
                         diagnostics["demo_open_attempts"] += 1
                         if self._open(symbol, signal, when):
