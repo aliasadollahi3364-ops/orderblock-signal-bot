@@ -49,9 +49,11 @@ class YekKimchiScanner:
     def __init__(self, notify: Callable[[str], None],
                  get_symbols: Callable[[], list[str]],
                  interval_seconds: int = 30,
-                 session: Any = None):
+                 session: Any = None,
+                 on_signal: Callable[[dict[str, Any]], Any] | None = None):
         self.notify = notify
         self.get_symbols = get_symbols
+        self.on_signal = on_signal
         self.interval_seconds = max(15, int(interval_seconds))
         self.session = session or requests.Session()
         self._upbit_markets: set[str] = set()
@@ -157,6 +159,11 @@ class YekKimchiScanner:
             previous = self._last_alert_state.get(base)
             if state in {"UPBIT_PREMIUM", "BINANCE_PREMIUM"} and state != previous:
                 self.notify(self._format_alert(item))
+                if self.on_signal is not None:
+                    try:
+                        self.on_signal(item)
+                    except Exception:
+                        log.exception("Kimchi demo-entry callback failed for %s.", item["symbol"])
             if state == "NORMAL":
                 self._last_alert_state.pop(base, None)
             else:
@@ -184,8 +191,8 @@ class YekKimchiScanner:
             f"نرخ تبدیل آپ‌بیت: {item['usdt_krw']:,.0f} KRW/USDT\n"
             f"جهت پیشنهادی موتور یک‌طرفه: {direction}\n"
             f"{meaning}\n"
-            "⚠️ این فقط مشاهده اختلاف قیمت است؛ تا زمان فعال‌شدن مدیریت پوزیشن، سفارش یا معامله‌ای ثبت نمی‌شود. "
-            "کارمزد، عمق سفارش و لغزش قیمت می‌توانند اختلاف قابل‌استفاده را کاهش دهند."
+            "معامله احتمالی فقط در دفتر دمو WEEX و پس از اعتبارسنجی قیمت و محاسبه استاپ ساختاری انجام می‌شود؛ "
+            "هیچ سفارش واقعی به صرافی ارسال نمی‌شود. کارمزد و لغزش می‌توانند نتیجه را تغییر دهند."
         )
 
     def run_forever(self) -> None:
