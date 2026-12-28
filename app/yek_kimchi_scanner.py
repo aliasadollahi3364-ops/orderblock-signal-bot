@@ -160,8 +160,11 @@ class YekKimchiScanner:
             self.latest[base] = item
 
             previous = self._last_alert_state.get(base)
-            if state in {"UPBIT_PREMIUM", "BINANCE_PREMIUM"} and state != previous:
-                self.notify(self._format_alert(item))
+            if state in {"UPBIT_PREMIUM", "BINANCE_PREMIUM"}:
+                if state != previous:
+                    self.notify(self._format_alert(item))
+                # Retry a rejected demo entry on the next poll; the position
+                # handler persists a daily idempotency key and prevents duplicates.
                 if self.on_signal is not None:
                     try:
                         self.on_signal(item)
