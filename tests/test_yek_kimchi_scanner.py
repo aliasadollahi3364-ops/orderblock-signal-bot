@@ -57,3 +57,34 @@ def test_scanner_alerts_only_when_state_changes():
     assert round(first[0]["gap_pct"], 2) == 3.0
     assert len(alerts) == 1
     assert second[0]["state"] == "UPBIT_PREMIUM"
+
+
+
+def test_kimchi_has_no_upper_gap_cap_and_calls_demo_callback():
+    alerts = []
+    entries = []
+    class WideGapSession(FakeSession):
+        def get(self, url, timeout=8, params=None):
+            if url.endswith("/market/all"):
+                return FakeResponse([{"market": "KRW-USDT"}, {"market": "KRW-BTC"}])
+            if url.endswith("/ticker") and "api.upbit.com" in url:
+                return FakeResponse([
+                    {"market": "KRW-USDT", "trade_price": 1000},
+                    {"market": "KRW-BTC", "trade_price": 150000000},
+                ])
+            if url.endswith("/ticker/price"):
+                return FakeResponse([{"symbol": "BTCUSDT", "price": "100000"}])
+            raise AssertionError(url)
+
+    scanner = YekKimchiScanner(
+        notify=alerts.append,
+        get_symbols=lambda: ["BTC/USDT:USDT"],
+        session=WideGapSession(),
+        on_signal=entries.append,
+    )
+    observations = scanner.scan_once()
+
+    assert observations[0]["gap_pct"] == 50.0
+    assert observations[0]["state"] == "UPBIT_PREMIUM"
+    assert len(entries) == 1
+    assert entries[0]["gap_pct"] == 50.0
