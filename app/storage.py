@@ -187,6 +187,13 @@ class SQLiteStore:
             db.execute("BEGIN IMMEDIATE")
             self._write_account(db, account, events)
 
+    def reset_demo_state(self, account: DemoAccount) -> None:
+        """Reset only the demo ledger/history; keep scanner settings and manual symbols."""
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._write_account(db, account, [])
+            db.execute("DELETE FROM notification_outbox")
+
     def save_runtime_state(self, account: DemoAccount, events: list[dict[str, Any]],
                            book: PendingLimitBook) -> None:
         """Atomically persist fills, positions, replay cursor and pending-leg states."""
