@@ -185,7 +185,11 @@ async def reset_demo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     runtime.closed_trade_events = []
     runtime.signal_count = 0
     if runtime.storage is not None:
-        runtime.storage.save_state(runtime.account, [])
+        reset_storage = getattr(runtime.storage, "reset_demo_state", None)
+        if callable(reset_storage):
+            reset_storage(runtime.account)
+        else:
+            runtime.storage.save_state(runtime.account, [])
     await _reply_temporary(
         update, context,
         "✅ حساب دمو IFVG از نو تنظیم شد. موجودی: 100.00 USDT | مارجین هر معامله: 5 USDT | اهرم محاسباتی: 5x. "
