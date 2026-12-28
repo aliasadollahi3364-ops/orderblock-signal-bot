@@ -83,6 +83,7 @@ def test_kimchi_has_no_upper_gap_cap_and_calls_demo_callback():
         on_signal=entries.append,
     )
     observations = scanner.scan_once()
+    scanner.scan_once()
 
     assert round(observations[0]["gap_pct"], 2) == 50.0
     assert observations[0]["state"] == "UPBIT_PREMIUM"
