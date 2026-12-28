@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 from datetime import datetime, timezone
@@ -37,7 +38,7 @@ def calculate_kimchi_premium(upbit_coin_krw: float, upbit_usdt_krw: float,
                              binance_coin_usdt: float) -> float:
     """Compare the coin's Upbit price to Binance after KRW/USDT normalization."""
     values = (upbit_coin_krw, upbit_usdt_krw, binance_coin_usdt)
-    if any(not isinstance(x, (int, float)) or x <= 0 for x in values):
+    if any(not isinstance(x, (int, float)) or not math.isfinite(float(x)) or x <= 0 for x in values):
         raise ValueError("Prices must be positive numbers.")
     normalized_upbit_usdt = upbit_coin_krw / upbit_usdt_krw
     return (normalized_upbit_usdt / binance_coin_usdt - 1.0) * 100.0
@@ -123,7 +124,7 @@ class YekKimchiScanner:
             krw_per_btc = upbit.get("KRW-BTC")
             usdt_per_btc = upbit.get("USDT-BTC")
             fx = krw_per_btc / usdt_per_btc if krw_per_btc and usdt_per_btc else None
-        if not fx or fx <= 0:
+        if not fx or not math.isfinite(float(fx)) or fx <= 0:
             raise RuntimeError("Upbit USDT/KRW conversion quote is missing.")
 
         binance_symbols = [f"{base}USDT" for base in valid]
@@ -138,7 +139,9 @@ class YekKimchiScanner:
         for base in valid:
             upbit_price = upbit.get(f"KRW-{base}")
             binance_price = binance.get(f"{base}USDT")
-            if not upbit_price or not binance_price:
+            if (not upbit_price or not binance_price
+                    or not math.isfinite(float(upbit_price))
+                    or not math.isfinite(float(binance_price))):
                 continue
             gap = calculate_kimchi_premium(upbit_price, fx, binance_price)
             # No upper cap: every absolute premium >= 3% remains eligible.
