@@ -1,8 +1,8 @@
-"""Independent Upbit/Binance kimchi-premium alert engine.
+"""Independent Upbit/Binance Kimchi-premium monitor with demo-entry callback.
 
 This is an approximate public-data implementation, not a port of Yek Trader's
-private server-side calculation. It emits informational spread alerts only.
-It never creates demo positions or submits exchange orders.
+private server-side calculation. It can notify a demo-only entry handler; it
+never submits exchange orders.
 """
 from __future__ import annotations
 
