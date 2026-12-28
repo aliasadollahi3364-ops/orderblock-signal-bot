@@ -10,6 +10,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMa
 from telegram.ext import Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 from app.runtime import runtime
+from app.demo import DemoAccount
 from app.fx_rate import format_price, rate_source_line
 from app.gold_market import NerkhAraClient, format_toman
 from app.strategy_pine_v6 import StrategyConfig
@@ -162,6 +163,34 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def demo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _authorized(update, context):
         await _reply_temporary(update, context, _account_text())
+
+
+async def reset_demo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _authorized(update, context):
+        return
+    if [str(arg).upper() for arg in context.args] != ["CONFIRM"]:
+        await _reply_temporary(
+            update, context,
+            "برای بازنشانی حساب دمو به ۱۰۰ دلار و پاک‌کردن معاملات و تاریخچه دمو، دستور زیر را دقیقاً ارسال کن:\n"
+            "/resetdemo CONFIRM\n"
+            "فهرست نمادها و تنظیمات اسکن حفظ می‌شوند؛ این کار به معاملات واقعی یا ربات Orderblock 4H دست نمی‌زند."
+        )
+        return
+    current_fee = float(runtime.account.fee_rate)
+    fresh_account = DemoAccount(
+        initial_balance=100.0, margin_per_trade=5.0, leverage=5.0,
+        fee_rate=current_fee,
+    )
+    runtime.account = fresh_account
+    runtime.closed_trade_events = []
+    runtime.signal_count = 0
+    if runtime.storage is not None:
+        runtime.storage.save_state(runtime.account, [])
+    await _reply_temporary(
+        update, context,
+        "✅ حساب دمو IFVG از نو تنظیم شد. موجودی: 100.00 USDT | مارجین هر معامله: 5 USDT | اهرم محاسباتی: 5x. "
+        f"فهرست نمادها حفظ شد ({len(runtime.manual_symbols)} نماد). معاملات واقعی خاموش است."
+    )
 
 
 async def open_positions(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -561,9 +590,10 @@ def _yek_kimchi_text() -> str:
         "اسکن روی نمادهای دستی مشترک Botkeep انجام می‌شود؛ موتور IFVG مستقل است.",
         "منبع: API عمومی Upbit و Binance | فاصله اسکن: ۳۰ ثانیه",
         "فرمول تقریبی: (قیمت آپ‌بیت ÷ نرخ USDT/KRW آپ‌بیت ÷ قیمت بایننس − ۱) × ۱۰۰",
-        "هشدار در اختلاف ۳٪ تا ۳۰٪؛ اختلاف بالاتر از ۳۰٪ مشکوک علامت‌گذاری می‌شود.",
+        "آستانه ورود: اختلاف مثبت ۳٪ یا بیشتر = SHORT دمو؛ اختلاف منفی ۳٪ یا کمتر = LONG دمو؛ سقف اختلاف ندارد.",
+        "پس از اعتبارسنجی قیمت WEEX، استاپ ساختاری H1/۱۵دقیقه و TPهای 1R/2R/5R محاسبه می‌شوند.",
+        "مدیریت پوزیشن در حساب دمو انجام می‌شود؛ هیچ سفارش واقعی ارسال نمی‌شود.",
         "این نسخه بازسازی تقریبی است؛ محاسبه سمت سرور خصوصی Yek Trader در ZIP موجود نبود.",
-        "هشدارها فقط اطلاع‌رسانی‌اند و معامله، حدضرر، حدسود یا پوزیشن دمو نمی‌سازند.",
         "",
     ]
     if runtime.yek_kimchi_last_scan_at:
@@ -676,7 +706,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 "/strategy نام_گزینه on|off|عدد - تغییر تنظیم\n"
             )
             + ("/filters - پنل روشن/خاموش فیلترهای IFVG و اردربلاک H1\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
-            + ("/kimchi - پنل موتور مستقل اختلاف قیمت آپ‌بیت/بایننس\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
+            + ("/kimchi - پنل موتور اختلاف قیمت و معاملات دمو\n/resetdemo CONFIRM - بازنشانی حساب دمو به ۱۰۰ دلار؛ نمادها حفظ می‌شوند\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
             + "/menu - منوی اصلی\n/help - راهنما",
             reply_markup=_main_menu(context.application.bot_data.get("enable_gold_price_report", True)),
         )
@@ -700,6 +730,7 @@ def build_telegram_application(
     if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true":
         commands.append(("filters", filters_panel))
         commands.append(("kimchi", yek_kimchi_panel))
+        commands.append(("resetdemo", reset_demo))
     if not ifvg_mode:
         commands.extend([
             ("radar", radar_watchlist), ("market", market_context_command),
