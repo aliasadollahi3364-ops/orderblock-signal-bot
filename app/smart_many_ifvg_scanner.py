@@ -802,8 +802,9 @@ class IFVGH1OBScanner:
             sl_base = ob_sl if use_ob_stop else swing_sl
             raw_stop = sl_base - direction * SL_BUFFER_TICKS * tick_size
             risk = (entry - raw_stop) * direction
-            if not math.isfinite(risk) or risk <= tick_size:
+            if not math.isfinite(risk) or risk <= 0:
                 raise ValueError("استاپ ساختاری در سمت معتبر ورود قرار نگرفت؛ معامله دمو رد شد.")
+            risk = max(risk, tick_size)
             stop = entry - direction * risk
             signal = {
                 "direction": direction, "entry": entry, "stop": stop,
