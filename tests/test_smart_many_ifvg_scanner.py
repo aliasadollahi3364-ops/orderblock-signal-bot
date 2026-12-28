@@ -333,11 +333,13 @@ def test_kimchi_signal_opens_one_sided_demo_position_with_ifvg_targets(tmp_path,
 
     from datetime import datetime, timedelta, timezone
     next_bar = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
+    midpoint = (position.entry + position.tp1) / 2
     scanner._manage(
         position.symbol,
-        Candle(0, position.entry, position.entry, position.tp1, position.tp1, 100),
+        Candle(0, midpoint, midpoint, position.tp1, midpoint, 100),
         next_bar,
         "KIMCHI",
     )
     assert position.tp1_done is True
     assert position.stop == position.entry
+    assert position.closed is False
