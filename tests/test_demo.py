@@ -373,3 +373,22 @@ def test_two_limit_short_position_stop_wins_if_same_candle_touches_stop_and_targ
     assert position.closed is True
     assert position.quantity_remaining == pytest.approx(0.0)
     assert account.margin_used == pytest.approx(0.0)
+
+
+
+def test_demo_reset_clears_ledger_but_preserves_manual_symbols(tmp_path):
+    store = SQLiteStore(str(tmp_path / "reset-demo.sqlite3"))
+    store.save_manual_symbols(["BTC/USDT:USDT", "ETH/USDT:USDT"])
+    old_account = DemoAccount(initial_balance=50, margin_per_trade=5, leverage=5, fee_rate=0)
+    old_account.open_position("BTC/USDT:USDT", Side.LONG, 100.0, 98.0)
+    store.save_state(old_account, [{"type": "POSITION_CLOSED", "symbol": "OLD"}])
+
+    fresh_account = DemoAccount(initial_balance=100, margin_per_trade=5, leverage=5, fee_rate=0)
+    store.reset_demo_state(fresh_account)
+    restored, events = store.load_state(DemoAccount())
+
+    assert restored.initial_balance == 100
+    assert restored.balance == 100
+    assert restored.open_positions == []
+    assert events == []
+    assert store.load_manual_symbols() == ["BTC/USDT:USDT", "ETH/USDT:USDT"]
