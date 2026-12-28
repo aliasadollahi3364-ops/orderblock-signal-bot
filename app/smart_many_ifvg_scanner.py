@@ -749,13 +749,15 @@ class IFVGH1OBScanner:
                 raise ValueError("تاریخچه کافی کندل یک‌ساعته برای بررسی اردربلاک وجود ندارد.")
             h1_atrs = _atr(h1, 14)
             ob_builder = OBState()
+            h1_state_after_close: list[OBState] = []
             for hidx in range(len(h1)):
                 _update_ob(ob_builder, h1, h1_atrs, hidx)
+                h1_state_after_close.append(OBState(**vars(ob_builder)))
             candle = candles[-1]
             hour_of_previous_close = candle.timestamp // H1_MS - 1
-            h1_index = next((i for i, bar in enumerate(h1)
-                             if bar.timestamp // H1_MS == hour_of_previous_close), None)
-            ob = OBState(**vars(ob_builder)) if h1_index is not None else OBState()
+            h1_by_open = {bar.timestamp // H1_MS: i for i, bar in enumerate(h1)}
+            h1_index = h1_by_open.get(hour_of_previous_close)
+            ob = h1_state_after_close[h1_index] if h1_index is not None else OBState()
 
             entry = float(candidate.last_price or candle.close)
             if not math.isfinite(entry) or entry <= 0:
