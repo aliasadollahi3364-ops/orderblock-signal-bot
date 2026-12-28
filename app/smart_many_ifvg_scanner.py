@@ -703,24 +703,28 @@ class IFVGH1OBScanner:
         if not requested:
             log.info("Kimchi demo entry skipped; %s is not in the manual symbol list.", base)
             return False
+        direction = -1 if float(item.get("gap_pct", 0)) >= 3.0 else 1 if float(item.get("gap_pct", 0)) <= -3.0 else 0
+        if direction == 0:
+            return False
         already_notified = False
+        storage = runtime.storage
         try:
-            candidate = self.market_data.resolve_manual_symbol(requested)
-            symbol = candidate.symbol
-            if runtime.account.get_open_position(symbol, "KIMCHI") is not None:
-                return False
-            direction = -1 if float(item["gap_pct"]) >= 3.0 else 1 if float(item["gap_pct"]) <= -3.0 else 0
-            if direction == 0:
-                return False
-
-            # One entry per symbol/direction per UTC day. The SQLite claim survives restarts.
+            # One entry per base/direction per UTC day. This check happens before
+            # resolving/fetching WEEX so repeated 30s polls do not hit the ticker API.
             day = datetime.now(timezone.utc).date().isoformat()
-            identity = hashlib.sha256(f"KIMCHI|{symbol}|{direction}|{day}".encode("utf-8")).hexdigest()
-            storage = runtime.storage
+            identity = hashlib.sha256(f"KIMCHI|{base}|{direction}|{day}".encode("utf-8")).hexdigest()
             if storage is not None and hasattr(storage, "claim_signal_notification"):
                 already_notified = not storage.claim_signal_notification(identity, datetime.now(timezone.utc).isoformat())
                 if storage.signal_was_opened(identity):
                     return False
+            if any(
+                p.method == "KIMCHI" and not p.closed
+                and p.symbol.split("/", 1)[0].upper() == base
+                for p in runtime.account.open_positions
+            ):
+                return False
+            candidate = self.market_data.resolve_manual_symbol(requested)
+            symbol = candidate.symbol
 
             rows = self.market_data.fetch_ohlcv(symbol, TIMEFRAME, 600)
             now_ms = int(time.time() * 1000)
