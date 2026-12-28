@@ -139,9 +139,9 @@ class YekKimchiScanner:
             if not upbit_price or not binance_price:
                 continue
             gap = calculate_kimchi_premium(upbit_price, fx, binance_price)
-            state = ("UPBIT_PREMIUM" if 3.0 <= gap <= 30.0 else
-                     "BINANCE_PREMIUM" if -30.0 <= gap <= -3.0 else
-                     "EXTREME" if abs(gap) > 30.0 else "NORMAL")
+            # No upper cap: every absolute premium >= 3% remains eligible.
+            state = ("UPBIT_PREMIUM" if gap >= 3.0 else
+                     "BINANCE_PREMIUM" if gap <= -3.0 else "NORMAL")
             item = {
                 "symbol": f"{base}/USDT",
                 "gap_pct": gap,
@@ -155,7 +155,7 @@ class YekKimchiScanner:
             self.latest[base] = item
 
             previous = self._last_alert_state.get(base)
-            if state in {"UPBIT_PREMIUM", "BINANCE_PREMIUM", "EXTREME"} and state != previous:
+            if state in {"UPBIT_PREMIUM", "BINANCE_PREMIUM"} and state != previous:
                 self.notify(self._format_alert(item))
             if state == "NORMAL":
                 self._last_alert_state.pop(base, None)
@@ -173,7 +173,8 @@ class YekKimchiScanner:
         elif item["state"] == "BINANCE_PREMIUM":
             meaning = "بایننس گران‌تر است؛ خرید ارزان‌تر در آپ‌بیت و فروش گران‌تر در بایننس از نظر اختلاف قیمت مطرح می‌شود."
         else:
-            meaning = "اختلاف بیش از ۳۰٪ است؛ وضعیت غیرعادی و مشکوک، بدون پیشنهاد معامله."
+            meaning = "اختلاف کمتر از آستانه ۳٪ است؛ فعلاً ورود دمو نداریم."
+        direction = "SHORT دمو" if gap >= 3.0 else "LONG دمو" if gap <= -3.0 else "بدون ورود"
         return (
             f"🌏 هشدار شکاف قیمت | موتور Yek Trader (نسخه تقریبی)\n"
             f"نماد: {item['symbol']}\n"
@@ -181,9 +182,10 @@ class YekKimchiScanner:
             f"آپ‌بیت: {item['upbit_krw']:,.0f} KRW\n"
             f"بایننس: {item['binance_usdt']:g} USDT\n"
             f"نرخ تبدیل آپ‌بیت: {item['usdt_krw']:,.0f} KRW/USDT\n"
+            f"جهت پیشنهادی موتور یک‌طرفه: {direction}\n"
             f"{meaning}\n"
-            "⚠️ هشدار اختلاف قیمت است، نه سیگنال فیوچرز، نه ورود/خروج و نه معامله دمو/واقعی. "
-            "کارمزد، عمق سفارش، لغزش و امکان انتقال لحاظ نشده‌اند."
+            "⚠️ این فقط مشاهده اختلاف قیمت است؛ تا زمان فعال‌شدن مدیریت پوزیشن، سفارش یا معامله‌ای ثبت نمی‌شود. "
+            "کارمزد، عمق سفارش و لغزش قیمت می‌توانند اختلاف قابل‌استفاده را کاهش دهند."
         )
 
     def run_forever(self) -> None:
