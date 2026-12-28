@@ -296,3 +296,36 @@ def test_bos_selects_highest_scored_opposing_candle_not_nearest(monkeypatch):
     _update_ob(state, history, [1.0]*len(history), 39)
     assert state.bull_start == history[35].timestamp
     assert state.bull_score is not None and state.bull_score >= 60
+
+
+
+def test_kimchi_signal_opens_one_sided_demo_position_with_ifvg_targets(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    history = candles(240)
+    class FakeMarketData:
+        def resolve_manual_symbol(self, requested):
+            return SimpleNamespace(symbol="BTC/USDT:USDT", last_price=history[-1].close)
+        def fetch_ohlcv(self, symbol, timeframe, limit):
+            return [[x.timestamp, x.open, x.high, x.low, x.close, x.volume] for x in history]
+
+    account = DemoAccount(initial_balance=100, margin_per_trade=5, leverage=5, fee_rate=0)
+    store = SQLiteStore(str(tmp_path / "kimchi-demo.sqlite3"))
+    monkeypatch.setattr(runtime, "account", account)
+    monkeypatch.setattr(runtime, "storage", store)
+    monkeypatch.setattr(runtime, "manual_symbols", ["BTC/USDT:USDT"])
+    monkeypatch.setattr(runtime, "closed_trade_events", [])
+    monkeypatch.setattr(runtime, "persist_demo_state", lambda: None)
+    notices = []
+    scanner = IFVGH1OBScanner(FakeMarketData(), notify=notices.append)
+
+    assert scanner.open_kimchi_position({"symbol": "BTC/USDT", "gap_pct": 35.0}) is True
+    position = account.get_open_position("BTC/USDT:USDT", "KIMCHI")
+    assert position is not None
+    assert position.side is Side.SHORT
+    assert position.method == "KIMCHI"
+    assert position.stop > position.entry
+    assert position.tp1 < position.entry
+    assert position.tp2 < position.tp1
+    assert position.tp3 < position.tp2
+    assert len(notices) == 1
