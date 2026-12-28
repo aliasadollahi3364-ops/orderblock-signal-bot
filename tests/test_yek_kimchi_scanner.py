@@ -86,5 +86,5 @@ def test_kimchi_has_no_upper_gap_cap_and_calls_demo_callback():
 
     assert round(observations[0]["gap_pct"], 2) == 50.0
     assert observations[0]["state"] == "UPBIT_PREMIUM"
-    assert len(entries) == 1
+    assert len(entries) == 2  # retry callback runs again; demo ledger deduplicates entries
     assert round(entries[0]["gap_pct"], 2) == 50.0
