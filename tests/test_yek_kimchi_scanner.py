@@ -60,9 +60,8 @@ def test_scanner_alerts_only_when_state_changes():
 
 
 
-def test_kimchi_has_no_upper_gap_cap_and_calls_demo_callback():
+def test_kimchi_has_no_upper_gap_cap_and_is_alert_only():
     alerts = []
-    entries = []
     class WideGapSession(FakeSession):
         def get(self, url, timeout=8, params=None):
             if url.endswith("/market/all"):
@@ -80,12 +79,12 @@ def test_kimchi_has_no_upper_gap_cap_and_calls_demo_callback():
         notify=alerts.append,
         get_symbols=lambda: ["BTC/USDT:USDT"],
         session=WideGapSession(),
-        on_signal=entries.append,
     )
     observations = scanner.scan_once()
     scanner.scan_once()
 
     assert round(observations[0]["gap_pct"], 2) == 50.0
     assert observations[0]["state"] == "UPBIT_PREMIUM"
-    assert len(entries) == 2  # retry callback runs again; demo ledger deduplicates entries
-    assert round(entries[0]["gap_pct"], 2) == 50.0
+    assert len(alerts) == 1
+    assert "فقط اطلاع‌رسانی" in alerts[0]
+    assert "هیچ پوزیشن دمو" in alerts[0]

@@ -1,8 +1,8 @@
-"""Independent Upbit/Binance Kimchi-premium monitor with demo-entry callback.
+"""Independent, alert-only Upbit/Binance Kimchi-premium monitor.
 
 This is an approximate public-data implementation, not a port of Yek Trader's
-private server-side calculation. It can notify a demo-only entry handler; it
-never submits exchange orders.
+private server-side calculation. It only reports price differences and never
+opens demo positions or submits exchange orders.
 """
 from __future__ import annotations
 
@@ -50,11 +50,9 @@ class YekKimchiScanner:
     def __init__(self, notify: Callable[[str], None],
                  get_symbols: Callable[[], list[str]],
                  interval_seconds: int = 30,
-                 session: Any = None,
-                 on_signal: Callable[[dict[str, Any]], Any] | None = None):
+                 session: Any = None):
         self.notify = notify
         self.get_symbols = get_symbols
-        self.on_signal = on_signal
         self.interval_seconds = max(15, int(interval_seconds))
         self.session = session or requests.Session()
         self._upbit_markets: set[str] = set()
@@ -160,16 +158,8 @@ class YekKimchiScanner:
             self.latest[base] = item
 
             previous = self._last_alert_state.get(base)
-            if state in {"UPBIT_PREMIUM", "BINANCE_PREMIUM"}:
-                if state != previous:
-                    self.notify(self._format_alert(item))
-                # Retry a rejected demo entry on the next poll; the position
-                # handler persists a daily idempotency key and prevents duplicates.
-                if self.on_signal is not None:
-                    try:
-                        self.on_signal(item)
-                    except Exception:
-                        log.exception("Kimchi demo-entry callback failed for %s.", item["symbol"])
+            if state in {"UPBIT_PREMIUM", "BINANCE_PREMIUM"} and state != previous:
+                self.notify(self._format_alert(item))
             if state == "NORMAL":
                 self._last_alert_state.pop(base, None)
             else:
@@ -187,7 +177,6 @@ class YekKimchiScanner:
             meaning = "بایننس گران‌تر است؛ خرید ارزان‌تر در آپ‌بیت و فروش گران‌تر در بایننس از نظر اختلاف قیمت مطرح می‌شود."
         else:
             meaning = "اختلاف کمتر از آستانه ۳٪ است؛ فعلاً ورود دمو نداریم."
-        direction = "SHORT دمو" if gap >= 3.0 else "LONG دمو" if gap <= -3.0 else "بدون ورود"
         return (
             f"🌏 هشدار شکاف قیمت | موتور Yek Trader (نسخه تقریبی)\n"
             f"نماد: {item['symbol']}\n"
@@ -195,10 +184,9 @@ class YekKimchiScanner:
             f"آپ‌بیت: {item['upbit_krw']:,.0f} KRW\n"
             f"بایننس: {item['binance_usdt']:g} USDT\n"
             f"نرخ تبدیل آپ‌بیت: {item['usdt_krw']:,.0f} KRW/USDT\n"
-            f"جهت پیشنهادی موتور یک‌طرفه: {direction}\n"
             f"{meaning}\n"
-            "معامله احتمالی فقط در دفتر دمو WEEX و پس از اعتبارسنجی قیمت و محاسبه استاپ ساختاری انجام می‌شود؛ "
-            "هیچ سفارش واقعی به صرافی ارسال نمی‌شود. کارمزد و لغزش می‌توانند نتیجه را تغییر دهند."
+            "این پیام فقط اطلاع‌رسانی اختلاف قیمت است؛ هیچ پوزیشن دمو یا سفارش واقعی ایجاد نمی‌شود. "
+            "کارمزد، عمق سفارش، لغزش و امکان انتقال دارایی در محاسبه لحاظ نشده‌اند."
         )
 
     def run_forever(self) -> None:

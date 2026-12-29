@@ -105,6 +105,10 @@ def test_open_demo_uses_three_pine_targets_and_staged_stop(monkeypatch):
     assert pos.tp2_done and pos.stop==pos.tp1
     scanner._manage("BTC/USDT",Candle(3,103.5,105,103.2,104.8,100),"2026-12-22T00:45:00+00:00")
     assert pos.closed and pos.tp3_done
+    final_messages = [message for message in notices if "📊 نتیجه نهایی معامله" in message]
+    assert len(final_messages) == 1
+    assert "برآیند خالص" in final_messages[0]
+    assert "+30.0000 USDT" in final_messages[0]
 
 
 

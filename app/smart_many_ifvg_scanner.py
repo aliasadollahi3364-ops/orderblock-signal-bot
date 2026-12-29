@@ -851,7 +851,6 @@ class IFVGH1OBScanner:
             runtime.account._close_fraction(position, 1.0, price)
             position.closed = True
             self._closed(position, when, "SL", price)
-            self.notify(f"🛑 حد ضرر فعال شد | {symbol}\\nخروج: {price:g}\\nمعامله دمو؛ معاملات واقعی خاموش")
             return
 
         def reached(target: float) -> bool:
@@ -892,18 +891,44 @@ class IFVGH1OBScanner:
             position.tp3_done = True
             position.closed = True
             self._closed(position, when, "TP3", position.tp3)
-            self.notify(f"🏆 TP3 تکمیل شد | {symbol}\\nقیمت خروج: {position.tp3:g}\\nباقی‌مانده بسته شد")
         runtime.persist_demo_state()
 
     def _closed(self, pos, when: str, exit_type: str, price: float):
+        # The ledger's realized_pnl includes exit fees but the entry fee is
+        # deducted from balance at open; include it for the final trade result.
+        entry_fee = pos.quantity_initial * pos.entry * runtime.account.fee_rate
+        net_pnl = pos.realized_pnl - entry_fee
+        margin = float(pos.margin_allocated or 0.0)
+        if margin <= 0:
+            margin = (pos.quantity_initial * pos.entry) / max(runtime.account.leverage, 1e-12)
+        pnl_percent = net_pnl / margin * 100.0 if margin > 0 else 0.0
+        outcome = "WIN" if net_pnl > 1e-9 else "LOSS" if net_pnl < -1e-9 else "BREAKEVEN"
         runtime.closed_trade_events.append({
             "symbol": pos.symbol, "side": pos.side.value, "method": pos.method,
             "type": "POSITION_CLOSED", "exit_type": exit_type, "entry": pos.entry,
             "price": price, "opened_at": pos.opened_at, "time": when,
-            "realized_pnl": pos.realized_pnl,
-            "outcome": "WIN" if pos.realized_pnl > 1e-9 else "LOSS" if pos.realized_pnl < -1e-9 else "BREAKEVEN",
+            "realized_pnl": net_pnl, "entry_fee": entry_fee,
+            "margin_return_pct": pnl_percent, "outcome": outcome,
         })
         runtime.persist_demo_state()
+        outcome_label = {"WIN": "سودده 🟢", "LOSS": "ضررده 🔴", "BREAKEVEN": "سربه‌سر ⚪"}[outcome]
+        exit_labels = {
+            "TP3": "حد سود سوم",
+            "SL": "حد ضرر اولیه",
+            "BREAK_EVEN_STOP": "استاپ سربه‌سر پس از TP1",
+            "TP1_TRAILING_STOP": "استاپ محافظتی TP1 پس از TP2",
+        }
+        self.notify(
+            f"📊 نتیجه نهایی معامله | {pos.symbol}\n"
+            f"استراتژی: {pos.method} | جهت: {pos.side.value}\n"
+            f"نتیجه: {outcome_label} | علت بسته‌شدن: {exit_labels.get(exit_type, exit_type)}\n"
+            f"ورود: {pos.entry:g} | خروج نهایی: {price:g}\n"
+            f"برآیند خالص با احتساب کارمزد ورود و خروج: {net_pnl:+.4f} USDT\n"
+            f"بازده نسبت به مارجین مصرف‌شده: {pnl_percent:+.2f}%\n"
+            f"کارمزد ورود: {entry_fee:.4f} USDT (کارمزد خروج در برآیند لحاظ شده)\n"
+            f"موجودی حساب دمو: {float(runtime.account.balance or 0):.2f} USDT\n"
+            "معاملات واقعی: خاموش"
+        )
 
     def _open(self, symbol: str, signal: dict, when: str) -> bool:
         # The same confirmed candle can be revisited on every scan and after a
