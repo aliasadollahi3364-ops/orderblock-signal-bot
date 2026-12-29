@@ -356,7 +356,7 @@ class OrderBlockStrategy:
         def advance_setup(setup, direction):
             if setup["stage"]==0:return
             if direction==1:
-                setup["leg_extreme"]=min(setup["leg_extreme"],candle.low)
+                if setup["stage"]==1:setup["leg_extreme"]=min(setup["leg_extreme"],candle.low)
                 timed_out=idx-setup["break_bar"]>cfg.choch_max_wait if setup["stage"]==1 else idx-setup["choch_bar"]>cfg.zone_max_wait
                 invalid=setup["stage"]==2 and candle.close<setup["leg_extreme"]
                 if timed_out or invalid:
@@ -381,7 +381,7 @@ class OrderBlockStrategy:
                                 break
                         if setup["fvg_top"] is None and setup["ob_top"] is None:reset_setup(setup)
             else:
-                setup["leg_extreme"]=max(setup["leg_extreme"],candle.high)
+                if setup["stage"]==1:setup["leg_extreme"]=max(setup["leg_extreme"],candle.high)
                 timed_out=idx-setup["break_bar"]>cfg.choch_max_wait if setup["stage"]==1 else idx-setup["choch_bar"]>cfg.zone_max_wait
                 invalid=setup["stage"]==2 and candle.close>setup["leg_extreme"]
                 if timed_out or invalid:
