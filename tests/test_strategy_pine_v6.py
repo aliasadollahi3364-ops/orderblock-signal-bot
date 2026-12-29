@@ -103,65 +103,78 @@ def test_order_block_entry_accepts_bearish_engulfing_and_break():
 
 
 def _seed_valid_two_pivot_resistance(engine):
-    engine.candles15.append(bar(1, 104.0, 105.0, 103.0, 105.0))
+    engine.candles15.append(bar(1, 105.0, 105.0, 103.0, 104.0))
     engine._last_15m_timestamp = 1
     engine._tr15.append(2.0)
     engine._atr15_value = 2.0
-    # Two confirmed highs are sufficient to define descending resistance.
     engine.prev_ph15, engine.prev_ph15_bar = 108.0, -1
     engine.last_ph15, engine.last_ph15_bar = 106.0, 0
     engine.last_pl15 = 90.0
 
 
-def test_trendline_uses_two_confirmed_pivots_then_retest_and_confirmation():
+def _start_spike_breakout(engine, with_ob=True):
+    _seed_valid_two_pivot_resistance(engine)
+    if with_ob:
+        engine.order_blocks.append(OrderBlock(1, 104.0, 102.5, 100, 85.0))
+    return engine.on_15m_close(bar(2, 105.0, 108.5, 104.5, 108.0))
+
+
+def test_trendline_requires_spike_and_nearby_qualified_htf_ob():
     cfg = StrategyConfig(
         pivot15=3, atr_len=1, use_sma200_trendline_filter=False,
         use_sma200_filter=False, sl_buffer_atr=0.1,
-        enable_trendline_signals=True, trendline_ob_distance_atr=0.75,
-        trendline_touch_tolerance_atr=0.35, trendline_retest_atr=0.15,
+        enable_trendline_signals=True, spike_body_atr=1.0,
+        trendline_ob_distance_atr=0.75,
     )
     engine = OrderBlockStrategy("BTC/USDT", cfg)
-    # Trendline entries use the directional OB filter, not the 4H BOS trend filter.
-    engine.trend4h = -1
-    _seed_valid_two_pivot_resistance(engine)
-    zone = OrderBlock(1, 106.0, 105.0, 100, 85.0)
-    engine.order_blocks.append(zone)
+    assert _start_spike_breakout(engine, with_ob=False) is None
+    assert engine._tl_long["stage"] == 0
 
-    breakout = engine.on_15m_close(bar(2, 105.0, 107.5, 104.5, 107.0))
-    assert breakout is None
-    assert engine._long_pending is True
 
-    # A later bullish candle retests the broken line and closes back above it.
-    signal = engine.on_15m_close(bar(3, 104.5, 106.4, 103.8, 105.8))
+def test_trendline_waits_for_choch_then_fvg_pullback_and_reversal():
+    cfg = StrategyConfig(
+        pivot15=3, atr_len=1, use_sma200_trendline_filter=False,
+        use_sma200_filter=False, sl_buffer_atr=0.1, min_tick=0.001,
+        enable_trendline_signals=True, spike_body_atr=1.0,
+        trendline_ob_distance_atr=0.75, trendline_retest_atr=0.15,
+    )
+    engine = OrderBlockStrategy("BTC/USDT", cfg)
+    assert _start_spike_breakout(engine) is None
+    assert engine._tl_long["stage"] == 1
+
+    # A newly confirmed pivot becomes the CHOCH level after the spike.
+    engine.last_ph15, engine.last_ph15_bar = 109.0, 2
+    assert engine.on_15m_close(bar(3, 109.0, 110.5, 108.8, 110.0)) is None
+    assert engine._tl_long["stage"] == 2
+    assert engine._tl_long["fvg_top"] == 108.8
+    assert engine._tl_long["ob_top"] == 105.0
+
+    # Retest the bullish FVG with a bullish pin bar.
+    signal = engine.on_15m_close(bar(4, 109.0, 109.6, 108.0, 109.5))
     assert signal is not None
     assert signal.method == "TRENDLINE"
     assert signal.side == "BUY"
-    # Pine's trendline route has no selected OB index and does not consume the OB.
-    assert signal.ob_top is None
-    assert zone.used is False
-    assert engine._long_pending is False
+    assert signal.stop < 103.0
+    assert engine._tl_long["stage"] == 0
 
 
-def test_two_pivot_trendline_setup_waits_for_retest_and_expires_after_configured_window():
+def test_trendline_choch_setup_expires_without_structure_confirmation():
     cfg = StrategyConfig(
         pivot15=3, atr_len=1, use_sma200_trendline_filter=False,
-        use_sma200_filter=False, use_trend_filter=False, sl_buffer_atr=0.1,
-        enable_trendline_signals=True, trendline_ob_distance_atr=0.75,
-        trendline_pullback_max_wait=2,
+        use_sma200_filter=False, sl_buffer_atr=0.1,
+        enable_trendline_signals=True, spike_body_atr=1.0,
+        choch_max_wait=2,
     )
     engine = OrderBlockStrategy("BTC/USDT", cfg)
-    _seed_valid_two_pivot_resistance(engine)
-    engine.order_blocks.append(OrderBlock(1, 106.0, 105.0, 100, 85.0))
+    assert _start_spike_breakout(engine) is None
+    assert engine._tl_long["stage"] == 1
+    assert engine.on_15m_close(bar(3, 108.0, 108.5, 106.5, 107.5)) is None
+    assert engine._tl_long["stage"] == 1
+    assert engine.on_15m_close(bar(4, 107.5, 108.0, 106.0, 107.0)) is None
+    assert engine._tl_long["stage"] == 1
+    assert engine.on_15m_close(bar(5, 107.0, 107.5, 105.5, 106.5)) is None
+    assert engine._tl_long["stage"] == 0
 
-    assert engine.on_15m_close(bar(2, 105.0, 107.5, 104.5, 107.0)) is None
-    assert engine._long_pending is True
-    # No retest yet; setup remains armed.
-    assert engine.on_15m_close(bar(3, 106.0, 106.4, 104.5, 105.5)) is None
-    assert engine._long_pending is True
-    # Once the configured wait expires, the setup is cancelled.
-    assert engine.on_15m_close(bar(4, 105.5, 106.0, 104.8, 105.6)) is None
-    assert engine.on_15m_close(bar(5, 105.6, 106.2, 104.9, 105.8)) is None
-    assert engine._long_pending is False
 
 def test_divergence_is_kept_enabled_by_default():
     cfg = StrategyConfig()
