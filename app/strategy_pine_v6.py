@@ -38,6 +38,9 @@ class StrategyConfig:
     # Retained legacy tolerance field for stored settings; the active retest uses trendline_retest_atr.
     trendline_touch_tolerance_atr:float=.35; trendline_retest_atr:float=.15
     trendline_pullback_max_wait:int=12
+    spike_body_atr:float=1.20; spike_body_range:float=0.60
+    choch_max_wait:int=20; zone_max_wait:int=30; local_ob_search:int=10
+    require_htf_ob_at_break:bool=True
     risk_percent:float=1.; risk_reward:float=2.5; sl_buffer_atr:float=2.
     use_ob_boundary_sl:bool=True; use_trailing_stop:bool=False
     sma_length:int=200; use_sma200_filter:bool=True; min_tick:float=1e-8
@@ -46,6 +49,7 @@ class StrategyConfig:
     def __post_init__(self):
         for key in ("pivot4","body_len","ob_search","max_stored_ob","ob_atr_len","ob_volume_length",
                     "pivot15","atr_len","reversal_setup_max_wait","trendline_pullback_max_wait",
+                    "choch_max_wait","zone_max_wait","local_ob_search",
                     "trendline_max_pivot_gap_bars","trendline_max_pivot_age_bars",
                     "sma_length","rsi_length","divergence_pivot_length","rsi_divergence_lookback","max_divergence_lines",
                     ):
@@ -113,6 +117,10 @@ class OrderBlockStrategy:
         self._long_level=self._short_level=self._long_sl=self._short_sl=None
         self._long_break_bar=self._short_break_bar=None
         self._long_ob=self._short_ob=None
+        self._tl_long={"stage":0,"break_bar":None,"choch_bar":None,"choch_level":None,
+                       "leg_extreme":None,"fvg_top":None,"fvg_bottom":None,"ob_top":None,"ob_bottom":None}
+        self._tl_short={"stage":0,"break_bar":None,"choch_bar":None,"choch_level":None,
+                        "leg_extreme":None,"fvg_top":None,"fvg_bottom":None,"ob_top":None,"ob_bottom":None}
         self.last_early_warning=None
         self._rsi_previous_close=None; self._rsi_seed_gains=[]; self._rsi_seed_losses=[]
         self._rsi_avg_gain=self._rsi_avg_loss=None; self._rsi_values=[]
@@ -281,100 +289,154 @@ class OrderBlockStrategy:
         self._last_15m_timestamp=candle.timestamp
         if atr is None or atr<=0:return []
         cfg=self.cfg;sma=self.sma200_4h
-        # Trendline logic matches the revised Pine: two confirmed pivots,
-        # directional slope, confirmed break, then a later retest + confirmation.
+        # Trendline route: spike break -> CHOCH -> FVG/OB pullback -> reversal candle.
         r_now=r_prev=s_now=s_prev=None
         r_valid=(self.prev_ph15 is not None and self.last_ph15 is not None and
                  self.prev_ph15_bar is not None and self.last_ph15_bar is not None and
                  self.last_ph15_bar>self.prev_ph15_bar and self.last_ph15<self.prev_ph15)
         if r_valid:
-            slope=(self.last_ph15-self.prev_ph15)/(self.last_ph15_bar-self.prev_ph15_bar)
-            r_valid=slope<0
-            if r_valid:
-                r_now=self._line_value(self.prev_ph15,self.prev_ph15_bar,self.last_ph15,self.last_ph15_bar,idx)
-                r_prev=self._line_value(self.prev_ph15,self.prev_ph15_bar,self.last_ph15,self.last_ph15_bar,idx-1)
-
+            r_now=self._line_value(self.prev_ph15,self.prev_ph15_bar,self.last_ph15,self.last_ph15_bar,idx)
+            r_prev=self._line_value(self.prev_ph15,self.prev_ph15_bar,self.last_ph15,self.last_ph15_bar,idx-1)
         s_valid=(self.prev_pl15 is not None and self.last_pl15 is not None and
                  self.prev_pl15_bar is not None and self.last_pl15_bar is not None and
                  self.last_pl15_bar>self.prev_pl15_bar and self.last_pl15>self.prev_pl15)
         if s_valid:
-            slope=(self.last_pl15-self.prev_pl15)/(self.last_pl15_bar-self.prev_pl15_bar)
-            s_valid=slope>0
-            if s_valid:
-                s_now=self._line_value(self.prev_pl15,self.prev_pl15_bar,self.last_pl15,self.last_pl15_bar,idx)
-                s_prev=self._line_value(self.prev_pl15,self.prev_pl15_bar,self.last_pl15,self.last_pl15_bar,idx-1)
+            s_now=self._line_value(self.prev_pl15,self.prev_pl15_bar,self.last_pl15,self.last_pl15_bar,idx)
+            s_prev=self._line_value(self.prev_pl15,self.prev_pl15_bar,self.last_pl15,self.last_pl15_bar,idx-1)
 
-        def nearby_ob(direction, price):
-            candidates=[]
+        def nearby_ob_distance(direction, price):
+            gaps=[]
             for zone in self.order_blocks:
                 if not zone.active or zone.direction!=direction or zone.score<cfg.min_ob_score:
                     continue
                 gap=max(zone.bottom-price,price-zone.top,0.0)
-                if gap<=atr*cfg.trendline_ob_distance_atr:
-                    candidates.append((gap,zone))
-            return min(candidates,key=lambda item:item[0])[1] if candidates else None
+                gaps.append(gap)
+            return min(gaps) if gaps else None
 
-        break_up=(cfg.enable_trendline_signals and r_valid and r_now is not None and
-                  r_prev is not None and candle.close>r_now and prev_close is not None and
-                  prev_close<=r_prev and nearby_ob(1,candle.close) is not None)
-        break_down=(cfg.enable_trendline_signals and s_valid and s_now is not None and
-                    s_prev is not None and candle.close<s_now and prev_close is not None and
-                    prev_close>=s_prev and nearby_ob(-1,candle.close) is not None)
+        prior_atr=self._tr15 and (self._atr15_value if len(self._tr15)==cfg.atr_len else None)
+        # ATR used by Pine's spike test is the previous bar's ATR, not current ATR.
+        if len(self._tr15)>cfg.atr_len:
+            prior_tr=self._tr15[:-1]
+            prior_atr=_atr(prior_tr,cfg.atr_len)
+        spike=(prior_atr is not None and prior_atr>0 and
+               abs(candle.close-candle.open)>=prior_atr*cfg.spike_body_atr and
+               abs(candle.close-candle.open)>=max(candle.high-candle.low,0.0)*cfg.spike_body_range)
+        bull_ref=min(candle.low,bars[idx-1].low if idx>=1 else candle.low)
+        bear_ref=max(candle.high,bars[idx-1].high if idx>=1 else candle.high)
+        bull_gap=nearby_ob_distance(1,bull_ref)
+        bear_gap=nearby_ob_distance(-1,bear_ref)
+        bull_near=(bull_gap is not None and bull_gap<=atr*cfg.trendline_ob_distance_atr)
+        bear_near=(bear_gap is not None and bear_gap<=atr*cfg.trendline_ob_distance_atr)
+        break_up=(cfg.enable_trendline_signals and r_valid and r_now is not None and r_prev is not None and
+                  spike and candle.close>candle.open and candle.close>r_now and
+                  prev_close is not None and prev_close<=r_prev and
+                  (not cfg.require_htf_ob_at_break or bull_near))
+        break_down=(cfg.enable_trendline_signals and s_valid and s_now is not None and s_prev is not None and
+                    spike and candle.close<candle.open and candle.close<s_now and
+                    prev_close is not None and prev_close>=s_prev and
+                    (not cfg.require_htf_ob_at_break or bear_near))
 
-        # A break only arms a setup. Entry is not allowed until a later candle
-        # retests the broken line and closes in the breakout direction.
-        if break_up:
-            self._long_pending=True
-            self._long_level,self._long_break_bar=r_now,idx
-            self._long_sl=self.last_pl15-atr*cfg.sl_buffer_atr if self.last_pl15 is not None else None
-            self._long_ob=nearby_ob(1,candle.close)
-            self._short_pending,self._short_level,self._short_break_bar,self._short_sl,self._short_ob=False,None,None,None,None
-        if break_down:
-            self._short_pending=True
-            self._short_level,self._short_break_bar=s_now,idx
-            self._short_sl=self.last_ph15+atr*cfg.sl_buffer_atr if self.last_ph15 is not None else None
-            self._short_ob=nearby_ob(-1,candle.close)
-            self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
+        def reset_setup(setup):
+            setup.update(stage=0,break_bar=None,choch_bar=None,choch_level=None,
+                         leg_extreme=None,fvg_top=None,fvg_bottom=None,ob_top=None,ob_bottom=None)
 
-        trendline_long_signal=False
-        trendline_short_signal=False
-        trendline_long_zone=trendline_short_zone=None
+        long_setup=self._tl_long
+        short_setup=self._tl_short
+        if break_up and long_setup["stage"]==0:
+            reset_setup(short_setup)
+            long_setup.update(stage=1,break_bar=idx,choch_bar=None,
+                choch_level=self.last_ph15 if self.last_ph15 is not None and candle.close<self.last_ph15 else None,
+                leg_extreme=min([b.low for b in bars[max(0,idx-2):idx+1]]))
+        if break_down and short_setup["stage"]==0:
+            reset_setup(long_setup)
+            short_setup.update(stage=1,break_bar=idx,choch_bar=None,
+                choch_level=self.last_pl15 if self.last_pl15 is not None and candle.close>self.last_pl15 else None,
+                leg_extreme=max([b.high for b in bars[max(0,idx-2):idx+1]]))
+
+        def advance_setup(setup, direction):
+            if setup["stage"]==0:return
+            if direction==1:
+                setup["leg_extreme"]=min(setup["leg_extreme"],candle.low)
+                timed_out=idx-setup["break_bar"]>cfg.choch_max_wait if setup["stage"]==1 else idx-setup["choch_bar"]>cfg.zone_max_wait
+                invalid=setup["stage"]==2 and candle.close<setup["leg_extreme"]
+                if timed_out or invalid:
+                    reset_setup(setup);return
+                if setup["stage"]==1:
+                    if setup["choch_level"] is None and self.last_ph15 is not None and self.last_ph15_bar is not None and self.last_ph15_bar>=setup["break_bar"]:
+                        setup["choch_level"]=self.last_ph15
+                    if idx>setup["break_bar"] and setup["choch_level"] is not None and candle.close>setup["choch_level"]:
+                        setup["stage"]=2;setup["choch_bar"]=idx
+                        # Most recent still-unfilled bullish FVG in the breakout leg.
+                        for j in range(idx,max(setup["break_bar"]-1,1),-1):
+                            if j>=2 and bars[j].low>bars[j-2].high:
+                                gap_top,gap_bottom=bars[j].low,bars[j-2].high
+                                if min(x.low for x in bars[j:idx+1])>gap_bottom:
+                                    setup["fvg_top"],setup["fvg_bottom"]=gap_top,gap_bottom
+                                    break
+                        # Last opposing candle immediately before the spike leg.
+                        for j in range(setup["break_bar"]-1,max(-1,setup["break_bar"]-cfg.local_ob_search-1),-1):
+                            if bars[j].close<bars[j].open:
+                                setup["ob_top"],setup["ob_bottom"]=bars[j].high,bars[j].low
+                                setup["leg_extreme"]=min(setup["leg_extreme"],bars[j].low)
+                                break
+                        if setup["fvg_top"] is None and setup["ob_top"] is None:reset_setup(setup)
+            else:
+                setup["leg_extreme"]=max(setup["leg_extreme"],candle.high)
+                timed_out=idx-setup["break_bar"]>cfg.choch_max_wait if setup["stage"]==1 else idx-setup["choch_bar"]>cfg.zone_max_wait
+                invalid=setup["stage"]==2 and candle.close>setup["leg_extreme"]
+                if timed_out or invalid:
+                    reset_setup(setup);return
+                if setup["stage"]==1:
+                    if setup["choch_level"] is None and self.last_pl15 is not None and self.last_pl15_bar is not None and self.last_pl15_bar>=setup["break_bar"]:
+                        setup["choch_level"]=self.last_pl15
+                    if idx>setup["break_bar"] and setup["choch_level"] is not None and candle.close<setup["choch_level"]:
+                        setup["stage"]=2;setup["choch_bar"]=idx
+                        for j in range(idx,max(setup["break_bar"]-1,1),-1):
+                            if j>=2 and bars[j].high<bars[j-2].low:
+                                gap_top,gap_bottom=bars[j-2].low,bars[j].high
+                                if max(x.high for x in bars[j:idx+1])<gap_top:
+                                    setup["fvg_top"],setup["fvg_bottom"]=gap_top,gap_bottom
+                                    break
+                        for j in range(setup["break_bar"]-1,max(-1,setup["break_bar"]-cfg.local_ob_search-1),-1):
+                            if bars[j].close>bars[j].open:
+                                setup["ob_top"],setup["ob_bottom"]=bars[j].high,bars[j].low
+                                setup["leg_extreme"]=max(setup["leg_extreme"],bars[j].high)
+                                break
+                        if setup["fvg_top"] is None and setup["ob_top"] is None:reset_setup(setup)
+
+        # Do not advance on the same candle that arms a new setup.
+        if not break_up:advance_setup(long_setup,1)
+        if not break_down:advance_setup(short_setup,-1)
+
+        trendline_long_signal=trendline_short_signal=False
         trendline_long_stop=trendline_short_stop=None
         tolerance=atr*cfg.trendline_retest_atr
-
-        if self._long_pending and self._long_break_bar is not None:
-            expired=idx-self._long_break_bar>cfg.trendline_pullback_max_wait
-            invalidated=self._long_level is not None and candle.close<self._long_level-tolerance
-            if expired or invalidated:
-                self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
-            elif idx>self._long_break_bar:
-                retest=(candle.low<=self._long_level+tolerance and candle.high>=self._long_level-tolerance)
-                confirmed=retest and candle.close>candle.open and candle.close>self._long_level
-                zone=nearby_ob(1,candle.close)
-                sma_allowed=(not cfg.use_sma200_trendline_filter or (sma is not None and candle.close>sma))
-                stop=self._long_sl
-                stop_valid=stop is not None and stop<candle.close and candle.close-stop>=cfg.min_tick
-                if allow_entries and confirmed and zone is not None and sma_allowed and stop_valid:
-                    trendline_long_signal=True
-                    trendline_long_zone=zone
-                    trendline_long_stop=stop
-
-        if self._short_pending and self._short_break_bar is not None:
-            expired=idx-self._short_break_bar>cfg.trendline_pullback_max_wait
-            invalidated=self._short_level is not None and candle.close>self._short_level+tolerance
-            if expired or invalidated:
-                self._short_pending,self._short_level,self._short_break_bar,self._short_sl,self._short_ob=False,None,None,None,None
-            elif idx>self._short_break_bar:
-                retest=(candle.high>=self._short_level-tolerance and candle.low<=self._short_level+tolerance)
-                confirmed=retest and candle.close<candle.open and candle.close<self._short_level
-                zone=nearby_ob(-1,candle.close)
-                sma_allowed=(not cfg.use_sma200_trendline_filter or (sma is not None and candle.close<sma))
-                stop=self._short_sl
-                stop_valid=stop is not None and stop>candle.close and stop-candle.close>=cfg.min_tick
-                if allow_entries and confirmed and zone is not None and sma_allowed and stop_valid:
-                    trendline_short_signal=True
-                    trendline_short_zone=zone
-                    trendline_short_stop=stop
+        if long_setup["stage"]==2 and idx>long_setup["choch_bar"]:
+            in_fvg=(long_setup["fvg_top"] is not None and candle.low<=long_setup["fvg_top"]+tolerance and candle.close>=long_setup["fvg_bottom"])
+            in_ob=(long_setup["ob_top"] is not None and candle.low<=long_setup["ob_top"]+tolerance and candle.close>=long_setup["ob_bottom"])
+            sma_allowed=(not cfg.use_sma200_trendline_filter or (sma is not None and candle.close>sma))
+            body=max(abs(candle.close-candle.open),cfg.min_tick)
+            lower=min(candle.open,candle.close)-candle.low
+            upper=candle.high-max(candle.open,candle.close)
+            reversal=(candle.close>candle.open and
+                      ((idx>0 and bars[idx-1].close<bars[idx-1].open and candle.open<=bars[idx-1].close and candle.close>=bars[idx-1].open) or
+                       (lower>=body*cfg.pin_wick_body_ratio and lower>0 and upper<=body)))
+            stop=long_setup["leg_extreme"]-atr*cfg.sl_buffer_atr
+            if allow_entries and (in_fvg or in_ob) and reversal and sma_allowed and stop<candle.close and candle.close-stop>=cfg.min_tick:
+                trendline_long_signal=True;trendline_long_stop=stop
+        if short_setup["stage"]==2 and idx>short_setup["choch_bar"]:
+            in_fvg=(short_setup["fvg_bottom"] is not None and candle.high>=short_setup["fvg_bottom"]-tolerance and candle.close<=short_setup["fvg_top"])
+            in_ob=(short_setup["ob_bottom"] is not None and candle.high>=short_setup["ob_bottom"]-tolerance and candle.close<=short_setup["ob_top"])
+            sma_allowed=(not cfg.use_sma200_trendline_filter or (sma is not None and candle.close<sma))
+            body=max(abs(candle.close-candle.open),cfg.min_tick)
+            lower=min(candle.open,candle.close)-candle.low
+            upper=candle.high-max(candle.open,candle.close)
+            reversal=(candle.close<candle.open and
+                      ((idx>0 and bars[idx-1].close>bars[idx-1].open and candle.open>=bars[idx-1].close and candle.close<=bars[idx-1].open) or
+                       (upper>=body*cfg.pin_wick_body_ratio and upper>0 and lower<=body)))
+            stop=short_setup["leg_extreme"]+atr*cfg.sl_buffer_atr
+            if allow_entries and (in_fvg or in_ob) and reversal and sma_allowed and stop>candle.close and stop-candle.close>=cfg.min_tick:
+                trendline_short_signal=True;trendline_short_stop=stop
 
         # OB route mirrors the reference Pine: touch the active 4H OB,
         # confirm a bullish/bearish reversal candle, then enter only on a later
