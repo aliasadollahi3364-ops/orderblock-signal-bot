@@ -313,11 +313,8 @@ class OrderBlockStrategy:
                 gaps.append(gap)
             return min(gaps) if gaps else None
 
-        prior_atr=self._tr15 and (self._atr15_value if len(self._tr15)==cfg.atr_len else None)
-        # ATR used by Pine's spike test is the previous bar's ATR, not current ATR.
-        if len(self._tr15)>cfg.atr_len:
-            prior_tr=self._tr15[:-1]
-            prior_atr=_atr(prior_tr,cfg.atr_len)
+        # Pine's spike test uses ATR[1], so calculate from candles before this bar.
+        prior_atr=_atr(self._tr15[:-1],cfg.atr_len)
         spike=(prior_atr is not None and prior_atr>0 and
                abs(candle.close-candle.open)>=prior_atr*cfg.spike_body_atr and
                abs(candle.close-candle.open)>=max(candle.high-candle.low,0.0)*cfg.spike_body_range)
