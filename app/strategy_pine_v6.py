@@ -551,7 +551,9 @@ class OrderBlockStrategy:
                         break
             if selected_source=="TL":
                 if chosen.side=="BUY":
+                    reset_setup(self._tl_long)
                     self._long_pending,self._long_level,self._long_break_bar,self._long_sl,self._long_ob=False,None,None,None,None
                 else:
+                    reset_setup(self._tl_short)
                     self._short_pending,self._short_level,self._short_break_bar,self._short_sl,self._short_ob=False,None,None,None,None
         return signals
