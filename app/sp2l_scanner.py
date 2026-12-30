@@ -61,7 +61,7 @@ class SP2LScanner:
                     ).isoformat()
                     record = {
                         "symbol": symbol, "side": position.side.value,
-                        "trade_id": position.trade_id, "method": METHOD,
+                        "trade_id": position.trade_id, "method": position.method,
                         "type": item["type"], "price": float(item["price"]),
                         "entry": position.entry, "time": event_time,
                         "realized_pnl": float(position.realized_pnl),
@@ -74,7 +74,8 @@ class SP2LScanner:
                             else "LOSS" if position.realized_pnl < -1e-9 else "BREAKEVEN",
                         })
                     runtime.closed_trade_events.append(record)
-                    self.notify_event(record)
+                    if position.method == METHOD:
+                        self.notify_event(record)
                     runtime.persist_demo_state()
             last = bar.timestamp
         self._last_managed_bar[symbol] = last
