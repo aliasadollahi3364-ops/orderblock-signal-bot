@@ -167,6 +167,37 @@ def _update_fvg_confirmation(setup: SpikeSetup, candle: Candle, bullish: bool, b
         return False
     return bullish if setup.direction == 1 else bearish
 
+def _setup_born_time(setup: SpikeSetup) -> int:
+    """First 15m bar that can observe the fully closed HTF spike candle."""
+    htf_close = setup.spike_time + HTF[setup.timeframe][1]
+    return ((htf_close - 1) // TF_MS) * TF_MS
+
+
+def _setup_expired(setup: SpikeSetup, now_bar_time: int) -> bool:
+    return now_bar_time - setup.born_time >= SETUP_MAX_BARS * HTF[setup.timeframe][1]
+
+
+def _restore_setup_progress(setup: SpikeSetup, entries: list[Candle]) -> bool:
+    """Replay post-birth 15m bars to restore midpoint-touch and invalidation state.
+
+    Historical confirmations are intentionally not emitted as new trades.
+    Only the first valid midpoint touch is restored; live confirmation resumes
+    on a later, newly closed 15m candle.
+    """
+    for candle in entries:
+        if candle.timestamp <= setup.born_time:
+            continue
+        invalidated = (
+            candle.close < setup.zone_bottom if setup.direction == 1
+            else candle.close > setup.zone_top
+        )
+        if invalidated:
+            return False
+        if not setup.fill_seen:
+            _update_fvg_confirmation(setup, candle, False, False)
+    return True
+
+
 def _patterns(bars: list[Candle]) -> tuple[bool, bool]:
     if len(bars) < 3:
         return False, False
@@ -194,6 +225,7 @@ class SP2LScanner:
         self.last_entry_bar: dict[str, int] = {}
         self.last_htf_bar: dict[tuple[str, str], int] = {}
         self.last_spike_time: dict[tuple[str, str], int] = {}
+        self.hydrated_symbols: set[str] = set()
 
     def _manage_positions(self, symbol: str, candle: Candle, when: str) -> None:
         state_changed = False
@@ -276,8 +308,14 @@ class SP2LScanner:
 
     def scan_symbol(self, symbol: str, tick_size: float | None = None) -> None:
         now_ms = int(time.time()*1000)
-        entry_rows = self.market_data.fetch_ohlcv(symbol, ENTRY_TF, 240)
+        # On the first scan after process start, fetch enough 15m history to
+        # reconstruct the full 200-bar lifetime of a 4H setup. Later scans
+        # return to the normal lightweight window.
+        entry_limit = SETUP_MAX_BARS * (HTF["4H"][1] // TF_MS) + 20 if symbol not in self.hydrated_symbols else 240
+        entry_rows = self.market_data.fetch_ohlcv(symbol, ENTRY_TF, entry_limit)
         entries = _valid_candles(entry_rows, TF_MS, now_ms)
+        if len(entries) >= 5:
+            self.hydrated_symbols.add(symbol)
         if len(entries) < 5:
             return
         last = entries[-1]
@@ -302,10 +340,15 @@ class SP2LScanner:
                 found = _spike_setup(bars, name)
                 if found is not None and found.spike_time > self.last_spike_time.get(key, 0):
                     self.last_spike_time[key] = found.spike_time
-                    # Pine f_update() starts the setup age on the 15m bar
-                    # that first observes the newly closed HTF spike.
-                    found.born_time = last.timestamp
-                    self.setups[key] = found
+                    # Rebuild the original activation time from the HTF candle
+                    # close; never reset setup age to the process restart time.
+                    found.born_time = _setup_born_time(found)
+                    if _setup_expired(found, last.timestamp):
+                        self.setups.pop(key, None)
+                    elif _restore_setup_progress(found, entries):
+                        self.setups[key] = found
+                    else:
+                        self.setups.pop(key, None)
         bull, bear = _patterns(entries)
         ready = []
         for name in PRIORITY:
@@ -317,7 +360,7 @@ class SP2LScanner:
             # expiry, or confirmation. Start processing from the next close.
             if setup.born_time and last.timestamp <= setup.born_time:
                 continue
-            if last.timestamp - (setup.born_time or last.timestamp) >= SETUP_MAX_BARS * HTF[name][1]:
+            if _setup_expired(setup, last.timestamp):
                 self.setups.pop((symbol,name),None)
                 continue
             # Wait for price to trade through at least half the gap. This is
