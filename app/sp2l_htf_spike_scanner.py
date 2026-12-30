@@ -139,9 +139,9 @@ def _spike_setup(bars: list[Candle], name: str) -> SpikeSetup | None:
             dn_top = dn_bot = None
 
         # Pine keeps the first qualifying FVG for the active spike run.
-        if up >= MIN_SPIKE_BARS and i >= 2 and bar.low > bars[i - 2].high and up_top is None:
+        if up >= MIN_SPIKE_BARS and i >= 2 and bar.low > bars[i - 2].high:
             up_top, up_bot = bar.low, bars[i - 2].high
-        if dn >= MIN_SPIKE_BARS and i >= 2 and bar.high < bars[i - 2].low and dn_top is None:
+        if dn >= MIN_SPIKE_BARS and i >= 2 and bar.high < bars[i - 2].low:
             dn_top, dn_bot = bars[i - 2].low, bar.high
 
         if up >= MIN_SPIKE_BARS and up_top is not None:
