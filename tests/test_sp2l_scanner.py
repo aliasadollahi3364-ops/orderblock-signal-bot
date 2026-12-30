@@ -1,3 +1,4 @@
+import pytest
 from app.sp2l_htf_spike_scanner import SpikeSetup, TP3_R, _patterns, _update_fvg_confirmation
 
 
@@ -50,3 +51,35 @@ def test_sp2l_bearish_engulfing_is_a_15m_confirmation():
     bull, bear = _patterns(bars)
     assert bear is True
     assert bull is False
+
+
+
+def test_sp2l_three_targets_and_staged_stop_match_requested_management():
+    from app.demo import DemoAccount, Side
+
+    account = DemoAccount(initial_balance=1000.0, leverage=5.0)
+    pos = account.open_position(
+        "BTC/USDT", Side.LONG, 100.0, 90.0,
+        risk_percent=1.0, risk_reward=TP3_R,
+        method="SP2L_HTF_SPIKE", signal_sources=("SP2L_HTF_SPIKE",),
+        tp1_fraction=0.40, tp2_fraction=0.30,
+    )
+
+    assert (pos.tp1, pos.tp2, pos.tp3) == (110.0, 120.0, 150.0)
+    assert pos.tp1_fraction == 0.40
+    assert pos.tp2_fraction == 0.30
+
+    events = account.process_candle(111.0, 101.0, symbol="BTC/USDT", trade_id=pos.trade_id)
+    assert [event["type"] for event in events] == ["TP1"]
+    assert pos.stop == 100.0
+    assert pos.quantity_remaining == pytest.approx(pos.quantity_initial * 0.60)
+
+    events = account.process_candle(121.0, 111.0, symbol="BTC/USDT", trade_id=pos.trade_id)
+    assert [event["type"] for event in events] == ["TP2"]
+    assert pos.stop == 110.0
+    assert pos.quantity_remaining == pytest.approx(pos.quantity_initial * 0.30)
+
+    events = account.process_candle(151.0, 121.0, symbol="BTC/USDT", trade_id=pos.trade_id)
+    assert [event["type"] for event in events] == ["TP3"]
+    assert pos.closed is True
+    assert pos.quantity_remaining == pytest.approx(0.0)
