@@ -175,6 +175,24 @@ async def run_crypto_scanner(settings: Settings) -> None:
     if os.getenv("BOTKEEP_SP2L_ENGINE", "false").lower() == "true":
         from app.sp2l_scanner import SP2LScanner
 
+        # Retire unfilled legacy Botkeep limits without changing the demo ledger
+        # or any saved manual symbols. HOKAS has a separate launcher/database.
+        migration_time = int(datetime.now(timezone.utc).timestamp() * 1000)
+        cancelled = []
+        for symbol in list(runtime.pending_limits.setups):
+            cancelled.extend(runtime.pending_limits.cancel(
+                symbol, migration_time,
+                "موتور قبلی Botkeep با SP2L جایگزین شد؛ سفارش لیمیت قدیمی لغو شد",
+            ))
+        if cancelled:
+            runtime.persist_pending_limits()
+            for item in cancelled:
+                notify(
+                    f"⚪ سفارش لیمیت قدیمی لغو شد | {item.symbol}\\n"
+                    f"شماره: {item.leg_number} | قیمت: {item.price:g}\\n"
+                    "حساب دمو و تاریخچه حفظ شدند؛ معاملات واقعی خاموش."
+                )
+
         def notify_sp2l_signal(signal: dict) -> None:
             direction = "خرید" if signal["side"] == "BUY" else "فروش"
             demo_status = ("معامله در حساب دمو باز شد" if signal.get("demo_registered")
