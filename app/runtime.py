@@ -13,6 +13,10 @@ from app.pending_limits import PendingLimitBook, PendingStatus
 @dataclass
 class BotRuntime:
     account: DemoAccount = field(default_factory=DemoAccount)
+    # SP2L owns a completely separate ledger and SQLite database from IFVG.
+    sp2l_account: DemoAccount = field(default_factory=DemoAccount)
+    sp2l_closed_trade_events: list[dict[str, Any]] = field(default_factory=list)
+    sp2l_storage: Any = None
     started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     scanner_state: str = "NOT_STARTED"
     last_scan_at: datetime | None = None
@@ -81,6 +85,10 @@ class BotRuntime:
             save_snapshot(self.account, self.closed_trade_events, self.pending_limits)
         else:
             self.storage.save_state(self.account, self.closed_trade_events)
+
+    def persist_sp2l_state(self) -> None:
+        if self.sp2l_storage is not None:
+            self.sp2l_storage.save_state(self.sp2l_account, self.sp2l_closed_trade_events)
 
     def persist_pending_limits(self) -> None:
         if self.storage is None or not self._pending_fills_reconciled():
