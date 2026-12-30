@@ -232,3 +232,53 @@ def test_sp2l_retries_same_entry_candle_after_htf_fetch_error(monkeypatch):
     # The next cycle retries and completes the exact same 15m candle.
     scanner.scan_symbol("BTC/USDT")
     assert scanner.last_entry_bar["BTC/USDT"] == last_ts
+
+
+def test_sp2l_scanner_loads_and_persists_setup_state_through_runtime_store(monkeypatch):
+    from app.runtime import runtime
+
+    setup = SpikeSetup(
+        "4H", 1, 1_000, 90.0, 110.0, 100.0,
+        fill_time=2_000, fill_seen=True, born_time=1_500,
+        last_processed_time=3_000,
+    )
+    cursors = {("BTC/USDT", "4H"): 1_000}
+
+    class MemoryStore:
+        saved = None
+
+        def load_sp2l_scanner_state(self):
+            return ([{
+                "symbol": "BTC/USDT",
+                "timeframe": "4H",
+                "payload": {
+                    "timeframe": setup.timeframe,
+                    "direction": setup.direction,
+                    "spike_time": setup.spike_time,
+                    "stop_origin": setup.stop_origin,
+                    "zone_top": setup.zone_top,
+                    "zone_bottom": setup.zone_bottom,
+                    "fill_time": setup.fill_time,
+                    "fill_seen": setup.fill_seen,
+                    "born_time": setup.born_time,
+                    "last_processed_time": setup.last_processed_time,
+                },
+            }], cursors)
+
+        def save_sp2l_scanner_state(self, active_setups, spike_cursors):
+            self.saved = (active_setups.copy(), spike_cursors.copy())
+
+    store = MemoryStore()
+    monkeypatch.setattr(runtime, "sp2l_storage", store)
+
+    scanner = SP2LScanner(object(), lambda _message: None)
+    restored = scanner.setups[("BTC/USDT", "4H")]
+    assert restored.fill_seen is True
+    assert restored.fill_time == 2_000
+    assert restored.last_processed_time == 3_000
+    assert scanner.last_spike_time == cursors
+
+    scanner._persist_setup_state()
+    assert store.saved is not None
+    assert store.saved[0][("BTC/USDT", "4H")].last_processed_time == 3_000
+    assert store.saved[1] == cursors
