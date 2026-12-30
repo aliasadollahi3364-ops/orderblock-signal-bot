@@ -230,10 +230,11 @@ class SP2LScanner:
         if state_changed:
             runtime.persist_demo_state()
 
-    def _open(self, symbol: str, setup: SpikeSetup, candle: Candle) -> bool:
+    def _open(self, symbol: str, setup: SpikeSetup, candle: Candle, tick_size: float | None = None) -> bool:
         direction = setup.direction
         entry = candle.close
-        stop = setup.stop_origin - direction * SL_BUFFER_TICKS * max(entry*1e-8, 1e-12)
+        tick = tick_size if tick_size is not None and math.isfinite(tick_size) and tick_size > 0 else max(entry*1e-8, 1e-12)
+        stop = setup.stop_origin - direction * SL_BUFFER_TICKS * tick
         risk = (entry-stop)*direction
         if not math.isfinite(risk) or risk <= max(entry*1e-8,1e-12):
             return False
@@ -268,7 +269,7 @@ class SP2LScanner:
             self.notify(f"⚠️ سیگنال SP2L در {symbol} تأیید شد، اما معامله دمو ثبت نشد: {exc}")
             return False
 
-    def scan_symbol(self, symbol: str) -> None:
+    def scan_symbol(self, symbol: str, tick_size: float | None = None) -> None:
         now_ms = int(time.time()*1000)
         entry_rows = self.market_data.fetch_ohlcv(symbol, ENTRY_TF, 240)
         entries = _valid_candles(entry_rows, TF_MS, now_ms)
@@ -316,7 +317,7 @@ class SP2LScanner:
                 ready.append((name,setup))
         if ready and not runtime.account.get_open_position(symbol, METHOD):
             name, setup = ready[0]
-            if self._open(symbol, setup, last):
+            if self._open(symbol, setup, last, tick_size):
                 self.setups.pop((symbol,name),None)
 
     def run_forever(self, interval_seconds: int | None = None) -> None:
@@ -326,7 +327,7 @@ class SP2LScanner:
             for requested in symbols:
                 try:
                     candidate = self.market_data.resolve_manual_symbol(requested)
-                    self.scan_symbol(candidate.symbol)
+                    self.scan_symbol(candidate.symbol, candidate.tick_size)
                 except Exception as exc:
                     log.warning("SP2L scan failed for %s: %s", requested, exc)
             time.sleep(delay)
