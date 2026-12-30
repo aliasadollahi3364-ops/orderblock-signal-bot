@@ -31,6 +31,7 @@ def _main_menu(enable_gold_price_report: bool = True) -> ReplyKeyboardMarkup:
     if enable_gold_price_report:
         rows.append(["🥇 نرخ لحظه‌ای طلا"])
     if ifvg_mode:
+        rows.extend([["🧠 موتور SP2L"], ["/sp2l", "/sp2lopen"], ["/sp2lstats", "/sp2lhistory"]])
         rows.append(["⚙️ فیلترهای سیگنال"])
         rows.append(["🌏 موتور Yek Trader"])
     else:
@@ -97,6 +98,8 @@ async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await filters_panel(update, context)
     elif text == "🌏 موتور Yek Trader":
         await yek_kimchi_panel(update, context)
+    elif text == "🧠 موتور SP2L":
+        await sp2l_account(update, context)
     elif text == "⚙️ تنظیمات کلی استراتژی":
         if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true":
             await _reply_temporary(
@@ -304,6 +307,109 @@ async def trade_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             f"زمان ورود: {p.opened_at or 'نامشخص'}"
         )
     await _reply_temporary(update, context, "\n".join(lines))
+\n
+
+def _sp2l_account_text() -> str:
+    acct = runtime.sp2l_account
+    return (
+        "🧠 حساب دمو مستقل SP2L\\n"
+        f"موجودی اولیه: {acct.initial_balance:.2f} USDT\\n"
+        f"موجودی فعلی: {float(acct.balance or 0):.2f} USDT\\n"
+        f"مارجین مصرف‌شده: {acct.margin_used:.2f} USDT\\n"
+        f"مارجین آزاد: {acct.free_margin:.2f} USDT\\n"
+        f"معاملات باز: {len(acct.open_positions)}\\n"
+        "حساب، موجودی و تاریخچه کاملاً جدا از IFVG هستند.\\n"
+        "معاملات واقعی: خاموش"
+    )
+
+
+async def sp2l_account(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if await _authorized(update, context):
+        await _reply_temporary(update, context, _sp2l_account_text())
+
+
+async def sp2l_open_positions(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _authorized(update, context):
+        return
+    positions = runtime.sp2l_account.open_positions
+    if not positions:
+        await _reply_temporary(update, context, "🧠 در حساب مستقل SP2L معامله بازی وجود ندارد.")
+        return
+    lines = ["📂 معاملات باز SP2L"]
+    for p in positions:
+        lines.append(
+            f"{p.symbol} | {p.side.value} | {p.method}\\n"
+            f"ورود: {format_price(p.entry)}\\nحد ضرر: {format_price(p.stop)}\\n"
+            f"TP1: {format_price(p.tp1)}\\nTP2: {format_price(p.tp2)}\\nTP3: {format_price(p.tp3)}"
+        )
+    await _reply_temporary(update, context, "\\n\\n".join(lines))
+
+
+async def sp2l_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _authorized(update, context):
+        return
+    acct = runtime.sp2l_account
+    pnls = [float(e.get("realized_pnl", 0.0)) for e in runtime.sp2l_closed_trade_events
+            if e.get("type") == "POSITION_CLOSED"]
+    await _reply_temporary(
+        update, context,
+        "\\n".join([
+            "📊 عملکرد حساب مستقل SP2L",
+            f"موجودی اولیه: {acct.initial_balance:.2f} USDT",
+            f"موجودی فعلی: {float(acct.balance or 0):.2f} USDT",
+            f"معاملات باز: {len(acct.open_positions)}",
+            *_performance_lines("آمار معاملات بسته SP2L", pnls),
+            "معاملات واقعی: خاموش",
+        ])
+    )
+
+
+async def sp2l_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _authorized(update, context):
+        return
+    positions = sorted(runtime.sp2l_account.positions.values(),
+                       key=lambda p: p.opened_at or "", reverse=True)
+    if not positions:
+        await _reply_temporary(update, context, "📜 هنوز معامله‌ای در تاریخچه SP2L ثبت نشده است.")
+        return
+    lines = ["📜 تاریخچه مستقل SP2L"]
+    for p in positions[:20]:
+        state = "باز" if not p.closed else ("سود" if p.realized_pnl > 0 else "زیان" if p.realized_pnl < 0 else "سربه‌سر")
+        lines.append(
+            f"\\n{p.symbol} | {p.side.value} | {state}\\n"
+            f"ورود: {format_price(p.entry)} | استاپ اولیه: {format_price(p.initial_stop)}\\n"
+            f"TP1: {format_price(p.tp1)} | TP2: {format_price(p.tp2)} | TP3: {format_price(p.tp3)}\\n"
+            f"سود/زیان تحقق‌یافته: {p.realized_pnl:+.4f} USDT\\n"
+            f"زمان ورود: {p.opened_at or 'نامشخص'}"
+        )
+    await _reply_temporary(update, context, "\\n".join(lines))
+
+
+async def reset_sp2l_demo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not await _authorized(update, context):
+        return
+    if [str(arg).upper() for arg in context.args] != ["CONFIRM"]:
+        await _reply_temporary(
+            update, context,
+            "برای بازنشانی فقط حساب SP2L و پاک‌کردن معاملات/تاریخچه آن، دستور زیر را بفرست:\\n"
+            "/sp2lreset CONFIRM\\n"
+            "حساب IFVG، نمادها و تنظیمات آن تغییر نمی‌کنند."
+        )
+        return
+    current = runtime.sp2l_account
+    fresh = DemoAccount(
+        initial_balance=current.initial_balance,
+        margin_per_trade=current.margin_per_trade,
+        leverage=current.leverage,
+        fee_rate=current.fee_rate,
+    )
+    runtime.sp2l_account = fresh
+    runtime.sp2l_closed_trade_events = []
+    if runtime.sp2l_storage is not None:
+        runtime.sp2l_storage.reset_demo_state(fresh)
+    await _reply_temporary(update, context, "✅ فقط حساب دمو SP2L بازنشانی شد؛ حساب IFVG دست‌نخورده ماند.")
+
+
 
 
 async def list_symbols(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -735,6 +841,9 @@ def build_telegram_application(
         commands.append(("filters", filters_panel))
         commands.append(("kimchi", yek_kimchi_panel))
         commands.append(("resetdemo", reset_demo))
+        commands.extend([("sp2l", sp2l_account), ("sp2lopen", sp2l_open_positions),
+                         ("sp2lstats", sp2l_stats), ("sp2lhistory", sp2l_history),
+                         ("sp2lreset", reset_sp2l_demo)])
     if not ifvg_mode:
         commands.extend([
             ("radar", radar_watchlist), ("market", market_context_command),
