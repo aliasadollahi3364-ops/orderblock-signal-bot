@@ -45,6 +45,7 @@ class SpikeSetup:
     fill_seen: bool = False
     last_confirmation_time: int = 0
     born_time: int = 0
+    last_processed_time: int = 0
 
 
 def _valid_candles(rows: list[list[float]], interval: int, now_ms: int) -> list[Candle]:
@@ -177,20 +178,22 @@ def _setup_expired(setup: SpikeSetup, now_bar_time: int) -> bool:
     return now_bar_time - setup.born_time >= SETUP_MAX_BARS * HTF[setup.timeframe][1]
 
 
-def _restore_setup_progress(setup: SpikeSetup, entries: list[Candle]) -> bool:
-    """Replay post-birth 15m bars to restore midpoint-touch and invalidation state.
+def _restore_setup_progress(
+    setup: SpikeSetup, entries: list[Candle], defer_last: bool = False
+) -> bool:
+    """Replay candles after the persisted cursor without emitting historical signals.
 
-    Historical confirmations are intentionally not emitted as new trades.
-    Only the first valid midpoint touch is restored; live confirmation resumes
-    on a later, newly closed 15m candle.
+    A missing 15m candle makes the intervening path unknowable, so the setup is
+    discarded conservatively. The latest candle can be deferred to the normal
+    live path, where its confirmation pattern is evaluated exactly once.
     """
-    if not entries or entries[0].timestamp > setup.born_time + TF_MS:
-        # The available exchange window does not cover the setup's activation.
-        # Drop it rather than risk reviving a setup invalidated while offline.
-        return False
-    for candle in entries:
-        if candle.timestamp <= setup.born_time:
-            continue
+    cursor = setup.last_processed_time or setup.born_time
+    pending = [candle for candle in entries if candle.timestamp > cursor]
+    if defer_last and pending:
+        pending = pending[:-1]
+    for candle in pending:
+        if candle.timestamp != cursor + TF_MS:
+            return False
         invalidated = (
             candle.close < setup.zone_bottom if setup.direction == 1
             else candle.close > setup.zone_top
@@ -199,6 +202,8 @@ def _restore_setup_progress(setup: SpikeSetup, entries: list[Candle]) -> bool:
             return False
         if not setup.fill_seen:
             _update_fvg_confirmation(setup, candle, False, False)
+        cursor = candle.timestamp
+    setup.last_processed_time = cursor
     return True
 
 
@@ -230,6 +235,32 @@ class SP2LScanner:
         self.last_htf_bar: dict[tuple[str, str], int] = {}
         self.last_spike_time: dict[tuple[str, str], int] = {}
         self.hydrated_symbols: set[str] = set()
+        store = runtime.sp2l_storage
+        if store is not None:
+            try:
+                saved_setups, saved_cursors = store.load_sp2l_scanner_state()
+                self.last_spike_time.update(saved_cursors)
+                allowed = set(SpikeSetup.__dataclass_fields__)
+                for item in saved_setups:
+                    payload = item.get("payload", {})
+                    values = {key: value for key, value in payload.items() if key in allowed}
+                    setup = SpikeSetup(**values)
+                    key = (str(item["symbol"]), str(item["timeframe"]))
+                    if setup.timeframe in HTF:
+                        self.setups[key] = setup
+                log.info("Restored %s active SP2L setups and %s spike cursors from SQLite.",
+                         len(self.setups), len(self.last_spike_time))
+            except Exception:
+                log.exception("Could not restore SP2L setup state; scanner will rebuild conservatively.")
+
+    def _persist_setup_state(self) -> None:
+        store = runtime.sp2l_storage
+        if store is None:
+            return
+        try:
+            store.save_sp2l_scanner_state(self.setups, self.last_spike_time)
+        except Exception:
+            log.exception("Could not persist SP2L setup state.")
 
     def _manage_positions(self, symbol: str, candle: Candle, when: str) -> None:
         state_changed = False
@@ -344,15 +375,24 @@ class SP2LScanner:
                 found = _spike_setup(bars, name)
                 if found is not None and found.spike_time > self.last_spike_time.get(key, 0):
                     self.last_spike_time[key] = found.spike_time
-                    # Rebuild the original activation time from the HTF candle
-                    # close; never reset setup age to the process restart time.
+                    # Preserve the HTF-derived activation time and durable
+                    # 15m replay cursor; never refresh age on process restart.
                     found.born_time = _setup_born_time(found)
+                    found.last_processed_time = found.born_time
                     if _setup_expired(found, last.timestamp):
                         self.setups.pop(key, None)
-                    elif _restore_setup_progress(found, entries):
-                        self.setups[key] = found
                     else:
-                        self.setups.pop(key, None)
+                        self.setups[key] = found
+        # Replay any bars missed while the process was offline. Keep the
+        # newest closed candle for the live confirmation path below.
+        for key, setup in list(self.setups.items()):
+            if key[0] != symbol:
+                continue
+            if _setup_expired(setup, last.timestamp):
+                self.setups.pop(key, None)
+                continue
+            if not _restore_setup_progress(setup, entries, defer_last=True):
+                self.setups.pop(key, None)
         bull, bear = _patterns(entries)
         ready = []
         for name in PRIORITY:
@@ -363,8 +403,15 @@ class SP2LScanner:
             # that same 15m candle is not evaluated for touch, invalidation,
             # expiry, or confirmation. Start processing from the next close.
             if setup.born_time and last.timestamp <= setup.born_time:
+                setup.last_processed_time = max(setup.last_processed_time, setup.born_time)
                 continue
             if _setup_expired(setup, last.timestamp):
+                self.setups.pop((symbol,name),None)
+                continue
+            # A gap in the 15m sequence means the price path cannot be proven.
+            if last.timestamp <= setup.last_processed_time:
+                continue
+            if last.timestamp != setup.last_processed_time + TF_MS:
                 self.setups.pop((symbol,name),None)
                 continue
             # Wait for price to trade through at least half the gap. This is
@@ -372,13 +419,16 @@ class SP2LScanner:
             invalidated = last.close < setup.zone_bottom if setup.direction == 1 else last.close > setup.zone_top
             if invalidated:
                 self.setups.pop((symbol,name),None)
+                setup.last_processed_time = last.timestamp
                 continue
             if _update_fvg_confirmation(setup, last, bull, bear):
                 ready.append((name,setup))
+            setup.last_processed_time = last.timestamp
         if ready and not runtime.sp2l_account.get_open_position(symbol, METHOD):
             name, setup = ready[0]
             if self._open(symbol, setup, last, tick_size):
                 self.setups.pop((symbol,name),None)
+        self._persist_setup_state()
 
     def run_forever(self, interval_seconds: int | None = None) -> None:
         delay = max(15, int(interval_seconds or self.interval_seconds))
