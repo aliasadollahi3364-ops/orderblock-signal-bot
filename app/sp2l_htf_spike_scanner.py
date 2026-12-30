@@ -80,42 +80,44 @@ def _atr(bars: list[Candle], length: int = ATR_LEN) -> list[float]:
 
 
 def _spike_setup(bars: list[Candle], name: str) -> SpikeSetup | None:
+    """Mirror the Pine f_spike() state machine on closed HTF candles."""
     if len(bars) < ATR_LEN + MIN_SPIKE_BARS + 2:
         return None
     atrs = _atr(bars)
-    # Find the latest completed run of >=3 strong same-direction candles.
-    for end in range(len(bars)-1, ATR_LEN + MIN_SPIKE_BARS - 2, -1):
-        run = []
-        direction = 0
-        for idx in range(end, max(-1, end-8), -1):
-            bar = bars[idx]
-            body = abs(bar.close-bar.open)
-            rng = bar.high-bar.low
-            atr = atrs[idx-1] if idx > 0 else float("nan")
-            d = 1 if bar.close > bar.open else -1 if bar.close < bar.open else 0
-            if (not d or (direction and d != direction) or not math.isfinite(atr)
-                    or rng <= 0 or body < BODY_RATIO*rng or body < BODY_ATR*atr):
-                break
-            direction = d
-            run.append(bar)
-        if len(run) < MIN_SPIKE_BARS:
-            continue
-        run.reverse()
-        first = run[0]
-        # Three-candle FVG is required by the supplied Pine source.
-        older, latest = bars[end-2], bars[end]
-        if direction == 1:
-            if latest.low <= older.high:
-                continue
-            top, bottom = latest.low, older.high
-            origin = first.low
-        else:
-            if latest.high >= older.low:
-                continue
-            top, bottom = older.low, latest.high
-            origin = first.high
-        return SpikeSetup(name, direction, bars[end].timestamp, origin, top, bottom)
-    return None
+    up = dn = 0
+    up_origin = dn_origin = None
+    up_top = up_bot = dn_top = dn_bot = None
+    latest: SpikeSetup | None = None
+    for i, bar in enumerate(bars):
+        atr_prev = atrs[i - 1] if i > 0 else float("nan")
+        body = abs(bar.close - bar.open)
+        rng = bar.high - bar.low
+        strong = (
+            math.isfinite(atr_prev) and rng > 0
+            and body >= BODY_RATIO * rng
+            and body >= BODY_ATR * atr_prev
+        )
+        up = up + 1 if strong and bar.close > bar.open else 0
+        dn = dn + 1 if strong and bar.close < bar.open else 0
+
+        if up == 1:
+            up_origin = bar.low
+            up_top = up_bot = None
+        if dn == 1:
+            dn_origin = bar.high
+            dn_top = dn_bot = None
+
+        # Pine keeps the first qualifying FVG for the active spike run.
+        if up >= MIN_SPIKE_BARS and i >= 2 and bar.low > bars[i - 2].high and up_top is None:
+            up_top, up_bot = bar.low, bars[i - 2].high
+        if dn >= MIN_SPIKE_BARS and i >= 2 and bar.high < bars[i - 2].low and dn_top is None:
+            dn_top, dn_bot = bars[i - 2].low, bar.high
+
+        if up >= MIN_SPIKE_BARS and up_top is not None:
+            latest = SpikeSetup(name, 1, bar.timestamp, float(up_origin), up_top, up_bot)
+        if dn >= MIN_SPIKE_BARS and dn_top is not None:
+            latest = SpikeSetup(name, -1, bar.timestamp, float(dn_origin), dn_top, dn_bot)
+    return latest
 
 
 def _patterns(bars: list[Candle]) -> tuple[bool, bool]:
@@ -144,6 +146,7 @@ class SP2LScanner:
         self.setups: dict[tuple[str, str], SpikeSetup] = {}
         self.last_entry_bar: dict[str, int] = {}
         self.last_htf_bar: dict[tuple[str, str], int] = {}
+        self.last_spike_time: dict[tuple[str, str], int] = {}
 
     def _manage_positions(self, symbol: str, candle: Candle, when: str) -> None:
         for pos in list(runtime.account.positions_for_symbol(symbol, open_only=True)):
@@ -240,10 +243,9 @@ class SP2LScanner:
             if self.last_htf_bar.get(key) != newest:
                 self.last_htf_bar[key] = newest
                 found = _spike_setup(bars, name)
-                if found is not None:
-                    current = self.setups.get(key)
-                    if current is None or found.spike_time > current.spike_time:
-                        self.setups[key] = found
+                if found is not None and found.spike_time > self.last_spike_time.get(key, 0):
+                    self.last_spike_time[key] = found.spike_time
+                    self.setups[key] = found
         bull, bear = _patterns(entries)
         ready = []
         for name in PRIORITY:
