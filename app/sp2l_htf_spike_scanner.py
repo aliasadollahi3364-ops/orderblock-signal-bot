@@ -356,7 +356,6 @@ class SP2LScanner:
         last = entries[-1]
         if self.last_entry_bar.get(symbol) == last.timestamp:
             return
-        self.last_entry_bar[symbol] = last.timestamp
         when = datetime.fromtimestamp(last.timestamp/1000, timezone.utc).isoformat()
         self._manage_positions(symbol, last, when)
         # WEEX/CCXT does not expose every exchange timeframe consistently.
@@ -429,6 +428,10 @@ class SP2LScanner:
             if self._open(symbol, setup, last, tick_size):
                 self.setups.pop((symbol,name),None)
         self._persist_setup_state()
+        # Commit the entry-candle cursor only after all data fetches, setup
+        # processing, and persistence complete. A transient HTF/API error must
+        # leave this candle eligible for retry on the next scan cycle.
+        self.last_entry_bar[symbol] = last.timestamp
 
     def run_forever(self, interval_seconds: int | None = None) -> None:
         delay = max(15, int(interval_seconds or self.interval_seconds))
