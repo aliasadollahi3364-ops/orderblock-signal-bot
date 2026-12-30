@@ -815,7 +815,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 "/strategy نام_گزینه on|off|عدد - تغییر تنظیم\n"
             )
             + ("/filters - پنل روشن/خاموش فیلترهای IFVG و اردربلاک H1\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
-            + ("/kimchi - پنل موتور اختلاف قیمت و معاملات دمو\n/resetdemo CONFIRM - بازنشانی حساب دمو به ۱۰۰ دلار؛ نمادها حفظ می‌شوند\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
+            + ("/kimchi - پنل موتور اختلاف قیمت و معاملات دمو\n/resetdemo CONFIRM - بازنشانی فقط حساب دمو IFVG\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
             + ("/sp2l - حساب مستقل SP2L\n/sp2lopen - معاملات باز SP2L\n/sp2lstats - آمار SP2L\n/sp2lhistory - تاریخچه SP2L\n/sp2lreset CONFIRM - بازنشانی فقط SP2L\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
             + "/menu - منوی اصلی\n/help - راهنما",
             reply_markup=_main_menu(context.application.bot_data.get("enable_gold_price_report", True)),
