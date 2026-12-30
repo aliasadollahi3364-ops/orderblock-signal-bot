@@ -242,7 +242,7 @@ class SP2LScanner:
         identity = hashlib.sha256(
             f"{METHOD}|{symbol}|{setup.timeframe}|{setup.spike_time}|{candle.timestamp}".encode()
         ).hexdigest()
-        store = runtime.storage
+        store = runtime.sp2l_storage
         if store is not None and not store.claim_signal_notification(identity, datetime.now(timezone.utc).isoformat()):
             return False
         try:
