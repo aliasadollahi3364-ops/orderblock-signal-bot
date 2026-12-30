@@ -307,7 +307,6 @@ async def trade_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             f"زمان ورود: {p.opened_at or 'نامشخص'}"
         )
     await _reply_temporary(update, context, "\n".join(lines))
-\n
 
 def _sp2l_account_text() -> str:
     acct = runtime.sp2l_account
