@@ -171,8 +171,8 @@ def evaluate_setup(symbol: str, bars15: list[Candle], setup: SP2LSetup,
                                       setup.zone_top, setup.zone_bottom)
         else:
             if candle.close > setup.zone_top:
-                touched = False
-                continue
+                # A close through the far edge permanently invalidates this setup.
+                break
             if candle.high >= setup.zone_bottom and candle.low <= setup.zone_top:
                 touched = True
             if touched and _patterns(bars15, i, -1):
