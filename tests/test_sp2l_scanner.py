@@ -21,9 +21,9 @@ def test_sp2l_requires_a_later_15m_confirmation_after_fvg_half_fill():
 
 def test_sp2l_bullish_engulfing_is_a_15m_confirmation():
     bars = [
-        candle(1, 105, 106, 99, 100),
-        candle(2, 99, 111, 98, 110),
-        candle(3, 110, 112, 109, 111),
+        candle(1, 105, 107, 104, 106),
+        candle(2, 106, 107, 99, 100),
+        candle(3, 99, 111, 98, 110),
     ]
     bull, bear = _patterns(bars)
     assert bull is True
@@ -32,9 +32,9 @@ def test_sp2l_bullish_engulfing_is_a_15m_confirmation():
 
 def test_sp2l_bearish_engulfing_is_a_15m_confirmation():
     bars = [
-        candle(1, 100, 106, 99, 105),
-        candle(2, 106, 107, 98, 99),
-        candle(3, 99, 100, 97, 98),
+        candle(1, 99, 101, 98, 100),
+        candle(2, 100, 107, 99, 106),
+        candle(3, 107, 108, 97, 98),
     ]
     bull, bear = _patterns(bars)
     assert bear is True
