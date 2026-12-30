@@ -222,6 +222,28 @@ def _main_closed_pnls() -> list[float]:
 
 def _performance_panel_text() -> str:
     acct = runtime.account
+    sp2l_mode = os.getenv("BOTKEEP_SP2L_ENGINE", "false").lower() == "true"
+    if sp2l_mode:
+        sp2l_positions = [
+            p for p in acct.positions.values()
+            if p.method == "SP2L" and p.closed
+        ]
+        tp_count = sum(1 for p in sp2l_positions if p.tp3_done)
+        sl_count = sum(1 for p in sp2l_positions if not p.tp3_done)
+        pnl_values = [float(p.realized_pnl) for p in sp2l_positions]
+        lines = [
+            "📊 پنل عملکرد حساب دمو | SP2L",
+            f"موجودی اولیه: {acct.initial_balance:.2f} USDT",
+            f"موجودی فعلی: {float(acct.balance or 0):.2f} USDT",
+            f"معاملات باز: {sum(1 for p in acct.open_positions if p.method == 'SP2L')}",
+            f"معاملات بسته: {len(sp2l_positions)}",
+            f"🎯 تیپی: {tp_count} | 🛑 استاپ: {sl_count}",
+            *_performance_lines("آمار SP2L", pnl_values),
+            "",
+            "معاملات واقعی: خاموش",
+        ]
+        return "\n".join(lines)
+
     lines = [
         "📊 پنل عملکرد حساب دمو",
         "",
