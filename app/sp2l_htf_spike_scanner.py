@@ -184,6 +184,10 @@ def _restore_setup_progress(setup: SpikeSetup, entries: list[Candle]) -> bool:
     Only the first valid midpoint touch is restored; live confirmation resumes
     on a later, newly closed 15m candle.
     """
+    if not entries or entries[0].timestamp > setup.born_time + TF_MS:
+        # The available exchange window does not cover the setup's activation.
+        # Drop it rather than risk reviving a setup invalidated while offline.
+        return False
     for candle in entries:
         if candle.timestamp <= setup.born_time:
             continue
@@ -308,10 +312,10 @@ class SP2LScanner:
 
     def scan_symbol(self, symbol: str, tick_size: float | None = None) -> None:
         now_ms = int(time.time()*1000)
-        # On the first scan after process start, fetch enough 15m history to
-        # reconstruct the full 200-bar lifetime of a 4H setup. Later scans
-        # return to the normal lightweight window.
-        entry_limit = SETUP_MAX_BARS * (HTF["4H"][1] // TF_MS) + 20 if symbol not in self.hydrated_symbols else 240
+        # WEEX's recent-kline endpoint supports up to 1000 candles. On the
+        # first scan, use that bounded window for restart reconstruction;
+        # if it does not reach setup activation, discard that setup safely.
+        entry_limit = 1000 if symbol not in self.hydrated_symbols else 240
         entry_rows = self.market_data.fetch_ohlcv(symbol, ENTRY_TF, entry_limit)
         entries = _valid_candles(entry_rows, TF_MS, now_ms)
         if len(entries) >= 5:
