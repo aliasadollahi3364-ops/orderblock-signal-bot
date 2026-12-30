@@ -61,6 +61,37 @@ def _valid_candles(rows: list[list[float]], interval: int, now_ms: int) -> list[
     return sorted({x.timestamp: x for x in out}.values(), key=lambda x: x.timestamp)
 
 
+
+def _aggregate_hourly(rows: list[list[float]], hours: int) -> list[list[float]]:
+    """Build aligned 2H/3H/4H candles from 1H data when an exchange lacks those intervals."""
+    if hours <= 1:
+        return rows
+    width = hours * 3_600_000
+    buckets: dict[int, list[list[float]]] = {}
+    for row in rows:
+        if len(row) < 6:
+            continue
+        try:
+            ts = int(row[0])
+        except (TypeError, ValueError):
+            continue
+        bucket = (ts // width) * width
+        buckets.setdefault(bucket, []).append(row)
+    result = []
+    for bucket, group in sorted(buckets.items()):
+        group = sorted(group, key=lambda x: int(x[0]))
+        if len(group) != hours:
+            continue
+        if any(int(group[i][0]) - int(group[i-1][0]) != 3_600_000 for i in range(1, len(group))):
+            continue
+        result.append([
+            bucket, float(group[0][1]), max(float(x[2]) for x in group),
+            min(float(x[3]) for x in group), float(group[-1][4]),
+            sum(float(x[5]) for x in group),
+        ])
+    return result
+
+
 def _atr(bars: list[Candle], length: int = ATR_LEN) -> list[float]:
     values = []
     for i, bar in enumerate(bars):
@@ -232,9 +263,12 @@ class SP2LScanner:
         self.last_entry_bar[symbol] = last.timestamp
         when = datetime.fromtimestamp(last.timestamp/1000, timezone.utc).isoformat()
         self._manage_positions(symbol, last, when)
+        # WEEX/CCXT does not expose every exchange timeframe consistently.
+        # Fetch 1H once, then aggregate aligned 2H/3H/4H bars locally.
+        hourly_rows = self.market_data.fetch_ohlcv(symbol, "1h", 480)
         for name in ("1H","2H","3H","4H"):
             tf, interval = HTF[name]
-            rows = self.market_data.fetch_ohlcv(symbol, tf, 120)
+            rows = hourly_rows if name == "1H" else _aggregate_hourly(hourly_rows, int(name[0]))
             bars = _valid_candles(rows, interval, now_ms)
             if len(bars) < 20:
                 continue
