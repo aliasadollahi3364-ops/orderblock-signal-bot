@@ -154,15 +154,31 @@ class SP2LScanner:
             )
             for event in events:
                 kind = str(event.get("type", ""))
-                if kind in {"TP1", "TP2", "TP3", "STOP", "BREAK_EVEN_STOP", "TP1_TRAILING_STOP"}:
-                    labels = {"TP1":"حد سود اول", "TP2":"حد سود دوم", "TP3":"حد سود سوم",
-                              "STOP":"حد ضرر", "BREAK_EVEN_STOP":"استاپ سربه‌سر",
-                              "TP1_TRAILING_STOP":"استاپ روی TP1"}
-                    self.notify(f"📊 SP2L {labels.get(kind,kind)} | {symbol}\n"
-                                f"قیمت: {float(event.get('price',0)):g}\n"
-                                f"سود/زیان تحقق‌یافته: {pos.realized_pnl:+.4f} USDT\nفقط دمو.")
+                labels = {"TP1":"حد سود اول", "TP2":"حد سود دوم", "TP3":"حد سود سوم",
+                          "STOP":"حد ضرر", "BREAK_EVEN_STOP":"استاپ سربه‌سر",
+                          "TP1_TRAILING_STOP":"استاپ روی TP1"}
+                if kind in labels:
+                    self.notify(f"📊 SP2L {labels[kind]} | {symbol}\nقیمت: {float(event.get('price',0)):g}\n"
+                                f"سود/زیان تحقق‌یافته تا این مرحله: {pos.realized_pnl:+.4f} USDT\nفقط دمو.")
+            if pos.closed and events:
+                exit_event = events[-1]
+                entry_fee = pos.quantity_initial * pos.entry * runtime.account.fee_rate
+                net_pnl = pos.realized_pnl - entry_fee
+                margin = float(pos.margin_allocated or 0.0)
+                outcome = "WIN" if net_pnl > 1e-9 else "LOSS" if net_pnl < -1e-9 else "BREAKEVEN"
+                runtime.closed_trade_events.append({
+                    "symbol": pos.symbol, "side": pos.side.value, "method": METHOD,
+                    "type": "POSITION_CLOSED", "exit_type": exit_event.get("type", "CLOSED"),
+                    "entry": pos.entry, "price": float(exit_event.get("price", 0)),
+                    "opened_at": pos.opened_at, "time": when, "realized_pnl": net_pnl,
+                    "entry_fee": entry_fee,
+                    "margin_return_pct": net_pnl / margin * 100 if margin > 0 else 0.0,
+                    "outcome": outcome,
+                })
+                self.notify(f"🏁 پایان معامله SP2L | {symbol}\nنتیجه: {outcome}\n"
+                            f"خروج: {float(exit_event.get('price',0)):g}\n"
+                            f"سود/زیان خالص با کارمزد ورود: {net_pnl:+.4f} USDT\nفقط دمو.")
         runtime.persist_demo_state()
-
     def _open(self, symbol: str, setup: SpikeSetup, candle: Candle) -> bool:
         direction = setup.direction
         entry = candle.close
