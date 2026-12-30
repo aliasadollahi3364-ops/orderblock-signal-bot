@@ -19,19 +19,22 @@ TEMP_MESSAGE_TTL_SECONDS = 120
 
 def _main_menu(enable_gold_price_report: bool = True) -> ReplyKeyboardMarkup:
     ifvg_mode = os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true"
+    sp2l_mode = os.getenv("BOTKEEP_SP2L_ENGINE", "false").lower() == "true"
     rows = [
         ["/status", "/demo"],
         ["/open", "/stats"],
         ["/history", "/panel"],
         ["/symbols", "/add", "/remove"],
     ]
-    if not ifvg_mode:
+    if not ifvg_mode and not sp2l_mode:
         rows.extend([["/radar"], ["/market", "/news"]])
     if enable_gold_price_report:
         rows.append(["🥇 نرخ لحظه‌ای طلا"])
     if ifvg_mode:
         rows.append(["⚙️ فیلترهای سیگنال"])
         rows.append(["🌏 موتور Yek Trader"])
+    elif sp2l_mode:
+        rows.append(["⚙️ تنظیمات SP2L"])
     else:
         rows.append(["⚙️ تنظیمات کلی استراتژی"])
     rows.append(["/help", "/menu"])
@@ -96,6 +99,17 @@ async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await filters_panel(update, context)
     elif text == "🌏 موتور Yek Trader":
         await yek_kimchi_panel(update, context)
+    elif text == "⚙️ تنظیمات SP2L":
+        await _reply_temporary(
+            update, context,
+            "⚙️ تنظیمات SP2L\\n"
+            "تایم‌فریم ورود: 15 دقیقه\\n"
+            "تایم‌فریم اسپایک: 1H، 2H، 3H و 4H (اولویت با 4H)\\n"
+            "حداقل کندل‌های قوی متوالی: 3\\n"
+            "ریسک هر معامله: 1٪ موجودی\\n"
+            "نسبت سود به ضرر: 1:1\\n"
+            "ورود و خروج فقط در حساب دمو انجام می‌شود."
+        )
     elif text == "⚙️ تنظیمات کلی استراتژی":
         if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true":
             await _reply_temporary(
