@@ -170,7 +170,6 @@ def evaluate_setup(symbol: str, bars15: list[Candle], setup: SP2LSetup,
                     latest = SP2LSignal(symbol, "BUY", candle.timestamp, entry, stop,
                                         entry + (entry - stop), setup.timeframe,
                                         setup.zone_top, setup.zone_bottom)
-                    break
         else:
             if candle.close > setup.zone_top:
                 touched = False
@@ -184,7 +183,6 @@ def evaluate_setup(symbol: str, bars15: list[Candle], setup: SP2LSetup,
                     latest = SP2LSignal(symbol, "SELL", candle.timestamp, entry, stop,
                                         entry - (stop - entry), setup.timeframe,
                                         setup.zone_top, setup.zone_bottom)
-                    break
     return latest
 
 
