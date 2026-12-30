@@ -1,5 +1,8 @@
 import pytest
-from app.sp2l_htf_spike_scanner import (\n    SpikeSetup, TP3_R, _patterns, _update_fvg_confirmation,\n    _setup_born_time, _setup_expired, _restore_setup_progress,\n)
+from app.sp2l_htf_spike_scanner import (
+    SpikeSetup, TP3_R, _patterns, _update_fvg_confirmation,
+    _setup_born_time, _setup_expired, _restore_setup_progress,
+)
 
 
 def candle(ts, o, h, low, close):
