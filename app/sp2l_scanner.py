@@ -118,6 +118,7 @@ class SP2LScanner:
                 if signal is None or signal.timestamp != latest_ts:
                     continue
                 stats["signals"] += 1
+                runtime.signal_count += 1
                 signal_id = f"SP2L:{symbol}:{signal.timeframe}:{signal.timestamp}:{signal.side}"
                 store = runtime.storage
                 if store is not None and not store.claim_signal_notification(
