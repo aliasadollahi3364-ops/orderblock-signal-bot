@@ -81,6 +81,9 @@ class SP2LScanner:
 
     def scan_once(self) -> dict[str, int]:
         now_ms = int(time.time() * 1000)
+        runtime.scanner_state = "SCANNING_SP2L"
+        runtime.last_scan_at = datetime.now(timezone.utc)
+        runtime.selected_symbols = list(runtime.manual_symbols)
         stats = {"symbols": 0, "signals": 0, "opened": 0, "errors": 0}
         for requested in list(runtime.manual_symbols):
             try:
@@ -167,6 +170,7 @@ class SP2LScanner:
             except Exception:
                 stats["errors"] += 1
                 log.exception("SP2L scan failed for requested symbol %s", requested)
+        runtime.scanner_state = "WAITING_FOR_NEXT_15M_CLOSE"
         return stats
 
     def run_forever(self, interval_seconds: int = 60) -> None:
