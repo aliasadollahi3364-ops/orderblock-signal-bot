@@ -312,13 +312,13 @@ async def trade_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 def _sp2l_account_text() -> str:
     acct = runtime.sp2l_account
     return (
-        "🧠 حساب دمو مستقل SP2L\\n"
-        f"موجودی اولیه: {acct.initial_balance:.2f} USDT\\n"
-        f"موجودی فعلی: {float(acct.balance or 0):.2f} USDT\\n"
-        f"مارجین مصرف‌شده: {acct.margin_used:.2f} USDT\\n"
-        f"مارجین آزاد: {acct.free_margin:.2f} USDT\\n"
-        f"معاملات باز: {len(acct.open_positions)}\\n"
-        "حساب، موجودی و تاریخچه کاملاً جدا از IFVG هستند.\\n"
+        "🧠 حساب دمو مستقل SP2L\n"
+        f"موجودی اولیه: {acct.initial_balance:.2f} USDT\n"
+        f"موجودی فعلی: {float(acct.balance or 0):.2f} USDT\n"
+        f"مارجین مصرف‌شده: {acct.margin_used:.2f} USDT\n"
+        f"مارجین آزاد: {acct.free_margin:.2f} USDT\n"
+        f"معاملات باز: {len(acct.open_positions)}\n"
+        "حساب، موجودی و تاریخچه کاملاً جدا از IFVG هستند.\n"
         "معاملات واقعی: خاموش"
     )
 
@@ -338,11 +338,11 @@ async def sp2l_open_positions(update: Update, context: ContextTypes.DEFAULT_TYPE
     lines = ["📂 معاملات باز SP2L"]
     for p in positions:
         lines.append(
-            f"{p.symbol} | {p.side.value} | {p.method}\\n"
-            f"ورود: {format_price(p.entry)}\\nحد ضرر: {format_price(p.stop)}\\n"
-            f"TP1: {format_price(p.tp1)}\\nTP2: {format_price(p.tp2)}\\nTP3: {format_price(p.tp3)}"
+            f"{p.symbol} | {p.side.value} | {p.method}\n"
+            f"ورود: {format_price(p.entry)}\nحد ضرر: {format_price(p.stop)}\n"
+            f"TP1: {format_price(p.tp1)}\nTP2: {format_price(p.tp2)}\nTP3: {format_price(p.tp3)}"
         )
-    await _reply_temporary(update, context, "\\n\\n".join(lines))
+    await _reply_temporary(update, context, "\n\n".join(lines))
 
 
 async def sp2l_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -353,7 +353,7 @@ async def sp2l_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             if e.get("type") == "POSITION_CLOSED"]
     await _reply_temporary(
         update, context,
-        "\\n".join([
+        "\n".join([
             "📊 عملکرد حساب مستقل SP2L",
             f"موجودی اولیه: {acct.initial_balance:.2f} USDT",
             f"موجودی فعلی: {float(acct.balance or 0):.2f} USDT",
@@ -376,13 +376,13 @@ async def sp2l_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     for p in positions[:20]:
         state = "باز" if not p.closed else ("سود" if p.realized_pnl > 0 else "زیان" if p.realized_pnl < 0 else "سربه‌سر")
         lines.append(
-            f"\\n{p.symbol} | {p.side.value} | {state}\\n"
-            f"ورود: {format_price(p.entry)} | استاپ اولیه: {format_price(p.initial_stop)}\\n"
-            f"TP1: {format_price(p.tp1)} | TP2: {format_price(p.tp2)} | TP3: {format_price(p.tp3)}\\n"
-            f"سود/زیان تحقق‌یافته: {p.realized_pnl:+.4f} USDT\\n"
+            f"\n{p.symbol} | {p.side.value} | {state}\n"
+            f"ورود: {format_price(p.entry)} | استاپ اولیه: {format_price(p.initial_stop)}\n"
+            f"TP1: {format_price(p.tp1)} | TP2: {format_price(p.tp2)} | TP3: {format_price(p.tp3)}\n"
+            f"سود/زیان تحقق‌یافته: {p.realized_pnl:+.4f} USDT\n"
             f"زمان ورود: {p.opened_at or 'نامشخص'}"
         )
-    await _reply_temporary(update, context, "\\n".join(lines))
+    await _reply_temporary(update, context, "\n".join(lines))
 
 
 async def reset_sp2l_demo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -391,8 +391,8 @@ async def reset_sp2l_demo(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if [str(arg).upper() for arg in context.args] != ["CONFIRM"]:
         await _reply_temporary(
             update, context,
-            "برای بازنشانی فقط حساب SP2L و پاک‌کردن معاملات/تاریخچه آن، دستور زیر را بفرست:\\n"
-            "/sp2lreset CONFIRM\\n"
+            "برای بازنشانی فقط حساب SP2L و پاک‌کردن معاملات/تاریخچه آن، دستور زیر را بفرست:\n"
+            "/sp2lreset CONFIRM\n"
             "حساب IFVG، نمادها و تنظیمات آن تغییر نمی‌کنند."
         )
         return
@@ -817,6 +817,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             )
             + ("/filters - پنل روشن/خاموش فیلترهای IFVG و اردربلاک H1\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
             + ("/kimchi - پنل موتور اختلاف قیمت و معاملات دمو\n/resetdemo CONFIRM - بازنشانی حساب دمو به ۱۰۰ دلار؛ نمادها حفظ می‌شوند\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
+            + ("/sp2l - حساب مستقل SP2L\n/sp2lopen - معاملات باز SP2L\n/sp2lstats - آمار SP2L\n/sp2lhistory - تاریخچه SP2L\n/sp2lreset CONFIRM - بازنشانی فقط SP2L\n" if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true" else "")
             + "/menu - منوی اصلی\n/help - راهنما",
             reply_markup=_main_menu(context.application.bot_data.get("enable_gold_price_report", True)),
         )
