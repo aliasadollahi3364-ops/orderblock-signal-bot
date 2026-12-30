@@ -172,6 +172,76 @@ async def run_crypto_scanner(settings: Settings) -> None:
             parts.append("شاخص دلار: داده در دسترس نیست")
         return "🗞 وضعیت خبر و بازار: " + " | ".join(parts or ["هنوز داده خبری دریافت نشده"]) + "؛ صرفاً اطلاع‌رسانی و بدون اثر بر سیگنال یا حد سود و ضرر."
 
+    if os.getenv("BOTKEEP_SP2L_ENGINE", "false").lower() == "true":
+        from app.sp2l_scanner import SP2LScanner
+
+        def notify_sp2l_signal(signal: dict) -> None:
+            direction = "خرید" if signal["side"] == "BUY" else "فروش"
+            demo_status = ("معامله در حساب دمو باز شد" if signal.get("demo_registered")
+                           else "معامله دمو باز نشد: " + str(signal.get("reason", "محدودیت حساب")))
+            common = (
+                f"📣 سیگنال SP2L | {signal['symbol']}\\n"
+                f"جهت: {direction} ({signal['side']})\\n"
+                f"تایم‌فریم تأیید: 15m | اسپایک مبنا: {signal['timeframe']}\\n"
+                f"ورود: {format_usdt_price(signal['entry'])}\\n"
+                f"حد ضرر: {format_usdt_price(signal['stop'])}\\n"
+                f"هدف واحد (1R): {format_usdt_price(signal['target'])}\\n"
+                f"ریسک برنامه‌ریزی‌شده: 1٪ از موجودی حساب\\n"
+                f"زمان: {signal.get('time', 'نامشخص')}\\n"
+                f"{demo_status}\\nحساب دمو؛ معاملات واقعی خاموش."
+            )
+            notify(common)
+            rate = usd_rate.get_rate()
+            if rate is not None:
+                notify(
+                    f"📣 سیگنال SP2L | {signal['symbol']}\\n"
+                    f"جهت: {direction} ({signal['side']})\\n"
+                    f"ورود: {format_toman_price(signal['entry'])}\\n"
+                    f"حد ضرر: {format_toman_price(signal['stop'])}\\n"
+                    f"هدف واحد (1R): {format_toman_price(signal['target'])}\\n"
+                    f"تایم‌فریم: 15m | اسپایک: {signal['timeframe']}\\n"
+                    f"{demo_status}\\n{rate_source_line()}\\nحساب دمو؛ معاملات واقعی خاموش."
+                )
+            else:
+                notify("⚠️ نرخ معتبر نوبیتکس دریافت نشد؛ پیام تومانی SP2L ارسال نشد.")
+
+        def notify_sp2l_event(event: dict) -> None:
+            if event.get("type") != "POSITION_CLOSED":
+                return
+            exit_type = str(event.get("exit_type", ""))
+            tp_total = sum(
+                1 for item in runtime.closed_trade_events
+                if item.get("method") == "SP2L" and item.get("type") == "POSITION_CLOSED"
+                and item.get("exit_type") == "TP"
+            )
+            sl_total = sum(
+                1 for item in runtime.closed_trade_events
+                if item.get("method") == "SP2L" and item.get("type") == "POSITION_CLOSED"
+                and item.get("exit_type") == "STOP"
+            )
+            result = "🎯 تیپی فعال شد" if exit_type == "TP" else "🛑 استاپ فعال شد"
+            notify(
+                f"📊 معامله SP2L بسته شد | {event.get('symbol', '')}\\n"
+                f"نتیجه: {result}\\n"
+                f"ورود: {format_price(float(event.get('entry', 0)))}\\n"
+                f"خروج: {format_price(float(event.get('price', 0)))}\\n"
+                f"سود/زیان: {float(event.get('realized_pnl', 0)):+.4f} USDT\\n"
+                f"گزارش کل SP2L: {tp_total} تیپی | {sl_total} استاپ\\n"
+                "حساب دمو؛ معاملات واقعی خاموش."
+            )
+
+        scanner = SP2LScanner(
+            market_data=market_data,
+            notify_signal=notify_sp2l_signal,
+            notify_event=notify_sp2l_event,
+        )
+        logger.info("SP2L HTF Spike (1H-4H) -> 15m Entry scanner started; manual symbols only; demo-only.")
+        try:
+            await asyncio.to_thread(scanner.run_forever, settings.scan_interval_seconds)
+        finally:
+            market_data.close()
+        return
+
     if os.getenv("BOTKEEP_IFVG_H1_OB_ENGINE", "false").lower() == "true":
         from app.smart_many_ifvg_scanner import IFVGH1OBScanner
 
