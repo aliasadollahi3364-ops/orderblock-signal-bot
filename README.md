@@ -32,7 +32,7 @@ The bot is intentionally limited to these strategy and market features:
 ## Scanner and runtime support
 
 - The crypto entry timeframe is configurable as `5m` or `15m` through `TIMEFRAME_ENTRY`; unsupported values are rejected.
-- Dedicated launchers keep deployments separate: HOKAS uses `python deploy/hokas/main.py` (15m OB/trendline engine), while Botkeep uses `python deploy/botkeep/main.py` (15m IFVG Sniper + Valid H1 Order Block only).
+- Dedicated launchers keep deployments separate: HOKAS uses `python deploy/hokas/main.py` (15m OB/trendline engine), while Botkeep uses `python deploy/botkeep/main.py` (SP2L HTF Spike -> 15m Entry only).
 - HOKAS and Botkeep share application support code but select different strategy engines. Each hosting service retains its own SQLite database, manual symbols, demo account and history. Never copy one host's database into the other.
 
 - Only manually selected WEEX symbols are scanned; the manual symbol list is persisted.
@@ -50,16 +50,19 @@ The bot is intentionally limited to these strategy and market features:
 - News sentiment labels are heuristic headline hints, not verified market-impact analysis. News and DXY are informational only: they do not alter entry rules, block signals, or change TP/SL logic.
 - Enabled by the HOKAS launcher only. Botkeep explicitly keeps both additions disabled. Settings: `ENABLE_CRYPTO_NEWS`, `ENABLE_DXY`, `NEWS_POLL_SECONDS`, `DXY_POLL_SECONDS`.
 
-## Botkeep strategy: IFVG Sniper + Valid H1 Order Block
+## Botkeep strategy: SP2L HTF Spike -> 15m Entry
 
-Botkeep runs only the Pine v6 strategy supplied by the user, ported to Python:
-- IFVG formation from three-candle FVGs, with bounded memory (120 zones) and 60-bar expiry.
-- Default balanced IFVG quality filter: gap/ATR 0.25, middle-candle body ratio 0.50, candle range/ATR 0.60, and inversion buffer 0.05 ATR.
-- Valid H1 order blocks: confirmed H1 swing pivots (strength 3), structure break with displacement of at least 0.8 H1 ATR, search for the last opposing H1 candle within 10 bars, invalidation on close through the zone, and 100-H1-bar maximum age.
-- Entry requires IFVG inversion near the matching H1 OB (0.50 current-timeframe ATR by default), RSI(14) within the directional limit, and ADX(14) at least 20.
-- Botkeep evaluates confirmed 15m candles only. H1 zone state comes from the last completed hour to avoid lookahead/repainting.
-- Stop: 1.5 × ATR(14). Targets: TP1 = 1R, TP2 = 2R, TP3 = 3R. Default exits are 33% / 33% / remaining 34%; after TP1 the stop moves to entry, and after TP2 it moves to TP1.
-- This Botkeep engine does not use the previous Trend Targets, Smart Range, RSI/Bollinger, separate legacy OB entry, or trendline entry strategies.
+Botkeep runs only the user's SP2L strategy, ported to Python:
+- Detects strong consecutive spike candles on the completed 1H, 2H, 3H and 4H timeframes; 4H has the highest setup priority.
+- A strong candle requires body >= 60% of its range and body >= 0.8 × prior ATR(14); at least 3 consecutive directional strong candles are required by default.
+- A qualifying spike must also form a same-direction three-candle FVG. The resulting zone is monitored for a return/touch on confirmed 15m candles.
+- A touched zone requires one of the enabled 15m confirmation patterns: engulfing, pin bar, or morning/evening star. A 15m close that invalidates the zone cancels that setup.
+- Setups expire after 200 candles of their originating HTF. Only closed candles are used; unfinished HTF candles are excluded.
+- Stop is anchored to the open of the first candle in the qualifying spike run, offset by 5 exchange ticks. The single take-profit is 1R (risk/reward 1:1).
+- Demo position sizing risks 1% of current account equity per trade. Only one SP2L demo position may be open at a time.
+- Telegram sends the signal in USDT and, when a fresh Nobitex quote is available, in toman. The /stats and /panel reports count TP and SL outcomes.
+
+The previous Botkeep IFVG/H1-OB and Yek Kimchi engines are disabled by the dedicated Botkeep launcher. HOKAS continues to use its own launcher and strategy path.
 
 ## Safety and defaults
 
@@ -67,7 +70,7 @@ Botkeep runs only the Pine v6 strategy supplied by the user, ported to Python:
 - Default demo balance: **100 USDT**.
 - Default margin per trade: **5 USDT**.
 - Default leverage: **5x**.
-- HOKAS retains its independent configured strategy. Botkeep runs only the supplied IFVG Sniper + Valid H1 Order Block strategy.
+- HOKAS retains its independent configured strategy. Botkeep runs only the supplied SP2L HTF Spike -> 15m Entry strategy.
 - Botkeep does not run the previous RSI/Bollinger entry engine or the separate legacy OB/trendline scanner.
 
 ## Persistence
