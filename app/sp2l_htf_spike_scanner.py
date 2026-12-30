@@ -25,7 +25,7 @@ BODY_ATR = 0.80
 MIN_SPIKE_BARS = 3
 SETUP_MAX_BARS = 200
 SL_BUFFER_TICKS = 5
-TP3_R = 3.0
+TP3_R = 5.0
 TP1_FRACTION = 0.40
 TP2_FRACTION = 0.30
 
@@ -151,6 +151,18 @@ def _spike_setup(bars: list[Candle], name: str) -> SpikeSetup | None:
     return latest
 
 
+def _update_fvg_confirmation(setup: SpikeSetup, candle: Candle, bullish: bool, bearish: bool) -> bool:
+    """Require a 50% FVG fill first, then a confirming pattern on a later 15m candle."""
+    midpoint = (setup.zone_top + setup.zone_bottom) / 2
+    filled = candle.low <= midpoint if setup.direction == 1 else candle.high >= midpoint
+    if filled and not setup.fill_seen:
+        setup.fill_seen = True
+        setup.fill_time = candle.timestamp
+        return False
+    if not setup.fill_seen or setup.fill_time is None or candle.timestamp <= setup.fill_time:
+        return False
+    return bullish if setup.direction == 1 else bearish
+
 def _patterns(bars: list[Candle]) -> tuple[bool, bool]:
     if len(bars) < 3:
         return False, False
@@ -180,12 +192,15 @@ class SP2LScanner:
         self.last_spike_time: dict[tuple[str, str], int] = {}
 
     def _manage_positions(self, symbol: str, candle: Candle, when: str) -> None:
+        state_changed = False
         for pos in list(runtime.account.positions_for_symbol(symbol, open_only=True)):
             if pos.method != METHOD or (pos.opened_at and when <= pos.opened_at):
                 continue
             events = runtime.account.process_candle(
                 candle.high, candle.low, symbol=symbol, trade_id=pos.trade_id
             )
+            if events:
+                state_changed = True
             for event in events:
                 kind = str(event.get("type", ""))
                 labels = {"TP1":"حد سود اول", "TP2":"حد سود دوم", "TP3":"حد سود سوم",
@@ -212,7 +227,9 @@ class SP2LScanner:
                 self.notify(f"🏁 پایان معامله SP2L | {symbol}\nنتیجه: {outcome}\n"
                             f"خروج: {float(exit_event.get('price',0)):g}\n"
                             f"سود/زیان خالص با کارمزد ورود: {net_pnl:+.4f} USDT\nفقط دمو.")
-        runtime.persist_demo_state()
+        if state_changed:
+            runtime.persist_demo_state()
+
     def _open(self, symbol: str, setup: SpikeSetup, candle: Candle) -> bool:
         direction = setup.direction
         entry = candle.close
@@ -295,16 +312,7 @@ class SP2LScanner:
             if invalidated:
                 self.setups.pop((symbol,name),None)
                 continue
-            midpoint = (setup.zone_top + setup.zone_bottom)/2
-            filled = last.low <= midpoint if setup.direction == 1 else last.high >= midpoint
-            if filled and not setup.fill_seen:
-                setup.fill_seen = True
-                setup.fill_time = last.timestamp
-                continue
-            if not setup.fill_seen or setup.fill_time is None or last.timestamp <= setup.fill_time:
-                continue
-            confirmed = bull if setup.direction == 1 else bear
-            if confirmed:
+            if _update_fvg_confirmation(setup, last, bull, bear):
                 ready.append((name,setup))
         if ready and not runtime.account.get_open_position(symbol, METHOD):
             name, setup = ready[0]
