@@ -357,10 +357,12 @@ class SP2LScanner:
         if self.last_entry_bar.get(symbol) == last.timestamp:
             return
         when = datetime.fromtimestamp(last.timestamp/1000, timezone.utc).isoformat()
-        self._manage_positions(symbol, last, when)
         # WEEX/CCXT does not expose every exchange timeframe consistently.
         # Fetch 1H once, then aggregate aligned 2H/3H/4H bars locally.
+        # Do this before position management: if the HTF request fails, the
+        # same 15m candle will be retried without applying its OHLC twice.
         hourly_rows = self.market_data.fetch_ohlcv(symbol, "1h", HTF_HISTORY_HOURS)
+        self._manage_positions(symbol, last, when)
         for name in ("1H","2H","3H","4H"):
             tf, interval = HTF[name]
             rows = hourly_rows if name == "1H" else _aggregate_hourly(hourly_rows, int(name[0]))
