@@ -83,3 +83,30 @@ def test_sp2l_three_targets_and_staged_stop_match_requested_management():
     assert [event["type"] for event in events] == ["TP3"]
     assert pos.closed is True
     assert pos.quantity_remaining == pytest.approx(0.0)
+
+
+
+def test_sp2l_bullish_requires_price_to_reach_exact_fvg_midpoint():
+    setup = SpikeSetup("4H", 1, 1000, 90, 110, 100)
+    above_midpoint = candle(2000, 108, 109, 105.01, 108)
+    assert _update_fvg_confirmation(setup, above_midpoint, True, False) is False
+    assert setup.fill_seen is False
+
+    midpoint_touch = candle(3000, 105, 108, 105, 106)
+    assert _update_fvg_confirmation(setup, midpoint_touch, True, False) is False
+    assert setup.fill_seen is True
+    assert setup.fill_time == 3000
+
+
+def test_sp2l_bearish_requires_price_to_reach_exact_fvg_midpoint_then_later_confirmation():
+    setup = SpikeSetup("2H", -1, 1000, 120, 110, 100)
+    above_midpoint_not_enough = candle(2000, 102, 104.99, 101, 103)
+    assert _update_fvg_confirmation(setup, above_midpoint_not_enough, False, True) is False
+    assert setup.fill_seen is False
+
+    midpoint_touch = candle(3000, 105, 105, 102, 103)
+    assert _update_fvg_confirmation(setup, midpoint_touch, False, True) is False
+    assert setup.fill_seen is True
+
+    later_bearish_confirmation = candle(4000, 103, 104, 99, 100)
+    assert _update_fvg_confirmation(setup, later_bearish_confirmation, False, True) is True
