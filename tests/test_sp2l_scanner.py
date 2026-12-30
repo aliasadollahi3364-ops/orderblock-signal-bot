@@ -1,5 +1,5 @@
 import pytest
-from app.sp2l_htf_spike_scanner import SpikeSetup, TP3_R, _patterns, _update_fvg_confirmation
+from app.sp2l_htf_spike_scanner import (SpikeSetup, TP3_R, _patterns, _update_fvg_confirmation,\n    _setup_born_time, _setup_expired, _restore_setup_progress)
 
 
 def candle(ts, o, h, low, close):
@@ -110,3 +110,43 @@ def test_sp2l_bearish_requires_price_to_reach_exact_fvg_midpoint_then_later_conf
 
     later_bearish_confirmation = candle(4000, 103, 104, 99, 100)
     assert _update_fvg_confirmation(setup, later_bearish_confirmation, False, True) is True
+
+
+
+def test_sp2l_restart_keeps_original_htf_activation_time():
+    setup = SpikeSetup("1H", 1, 0, 90, 110, 100)
+    setup.born_time = _setup_born_time(setup)
+    # The 1H bar starts at 00:00 and closes at 01:00; the 15m
+    # candle ending at 01:00 is the first bar allowed to observe it.
+    assert setup.born_time == 45 * 60 * 1000
+    assert _setup_expired(setup, setup.born_time + 199 * 60 * 60 * 1000) is False
+    assert _setup_expired(setup, setup.born_time + 200 * 60 * 60 * 1000) is True
+
+
+def test_sp2l_restart_restores_midpoint_touch_without_replaying_signal():
+    setup = SpikeSetup("1H", 1, 0, 90, 110, 100)
+    setup.born_time = _setup_born_time(setup)
+    history = [
+        candle(setup.born_time, 108, 109, 106, 108),  # activation bar is ignored
+        candle(setup.born_time + 900_000, 108, 109, 104, 106),  # 50% touch
+        candle(setup.born_time + 1_800_000, 106, 111, 106, 110),  # historical pattern
+    ]
+    assert _restore_setup_progress(setup, history) is True
+    assert setup.fill_seen is True
+    assert setup.fill_time == setup.born_time + 900_000
+    # The historical touch candle itself cannot confirm, even after restart.
+    assert _update_fvg_confirmation(setup, history[1], True, False) is False
+    # A newly closed candle after the restored touch can confirm.
+    assert _update_fvg_confirmation(
+        setup, candle(setup.born_time + 2_700_000, 109, 112, 108, 111), True, False
+    ) is True
+
+
+def test_sp2l_restart_discards_setup_invalidated_after_midpoint_touch():
+    setup = SpikeSetup("1H", 1, 0, 90, 110, 100)
+    setup.born_time = _setup_born_time(setup)
+    history = [
+        candle(setup.born_time + 900_000, 108, 109, 104, 106),
+        candle(setup.born_time + 1_800_000, 101, 102, 98, 99),
+    ]
+    assert _restore_setup_progress(setup, history) is False
