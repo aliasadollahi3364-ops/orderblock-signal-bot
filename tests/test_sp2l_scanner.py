@@ -163,3 +163,30 @@ def test_sp2l_restart_discards_setup_when_exchange_history_does_not_reach_activa
         candle(setup.born_time + 2 * 900_000, 108, 109, 104, 106),
     ]
     assert _restore_setup_progress(setup, incomplete_history) is False
+
+
+
+def test_sp2l_active_setups_and_spike_cursors_persist_in_separate_sqlite_store(tmp_path):
+    from app.storage import SQLiteStore
+
+    store_path = str(tmp_path / "sp2l.sqlite3")
+    store = SQLiteStore(store_path)
+    setup = SpikeSetup(
+        "4H", 1, 1_000, 90.0, 110.0, 100.0,
+        fill_time=2_000, fill_seen=True, born_time=1_500,
+        last_processed_time=3_000,
+    )
+    active = {("BTC/USDT", "4H"): setup}
+    cursors = {("BTC/USDT", "4H"): 1_000}
+
+    store.save_sp2l_scanner_state(active, cursors)
+    loaded_setups, loaded_cursors = SQLiteStore(store_path).load_sp2l_scanner_state()
+
+    assert loaded_cursors == cursors
+    assert len(loaded_setups) == 1
+    restored = loaded_setups[0]["payload"]
+    assert restored["spike_time"] == 1_000
+    assert restored["born_time"] == 1_500
+    assert restored["fill_seen"] is True
+    assert restored["fill_time"] == 2_000
+    assert restored["last_processed_time"] == 3_000
