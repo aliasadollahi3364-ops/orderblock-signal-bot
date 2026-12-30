@@ -118,6 +118,23 @@ class SQLiteStore:
                     opened INTEGER NOT NULL DEFAULT 0
                 )
             """)
+            # SP2L setup lifecycle is isolated from IFVG settings and ledger.
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS sp2l_active_setups (
+                    symbol TEXT NOT NULL,
+                    timeframe TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    PRIMARY KEY(symbol, timeframe)
+                )
+            """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS sp2l_spike_cursors (
+                    symbol TEXT NOT NULL,
+                    timeframe TEXT NOT NULL,
+                    spike_time INTEGER NOT NULL,
+                    PRIMARY KEY(symbol, timeframe)
+                )
+            """)
             # Existing claims predate demo-open tracking. Treat them as already
             # handled so a deployment cannot reopen old, completed signals.
             columns = {row["name"] for row in db.execute("PRAGMA table_info(emitted_signals)")}
@@ -270,6 +287,61 @@ class SQLiteStore:
             db.executemany(
                 "INSERT INTO pending_setups(symbol, payload) VALUES (?, ?)",
                 new_pending_rows,
+            )
+
+    def load_sp2l_scanner_state(self) -> tuple[list[dict[str, Any]], dict[tuple[str, str], int]]:
+        """Load active SP2L setups and last-seen spike cursors from its own database."""
+        with self._connect() as db:
+            setups = []
+            for row in db.execute(
+                "SELECT symbol, timeframe, payload FROM sp2l_active_setups"
+            ):
+                try:
+                    payload = json.loads(row["payload"])
+                    if isinstance(payload, dict):
+                        setups.append({
+                            "symbol": row["symbol"],
+                            "timeframe": row["timeframe"],
+                            "payload": payload,
+                        })
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    continue
+            cursors = {
+                (row["symbol"], row["timeframe"]): int(row["spike_time"])
+                for row in db.execute(
+                    "SELECT symbol, timeframe, spike_time FROM sp2l_spike_cursors"
+                )
+            }
+            return setups, cursors
+
+    def save_sp2l_scanner_state(
+        self,
+        setups: dict[tuple[str, str], Any],
+        spike_cursors: dict[tuple[str, str], int],
+    ) -> None:
+        """Atomically replace only SP2L setup/cursor state in the SP2L database."""
+        setup_rows = []
+        for (symbol, timeframe), setup in setups.items():
+            payload = asdict(setup)
+            setup_rows.append((
+                symbol, timeframe,
+                json.dumps(payload, separators=(",", ":"), allow_nan=False),
+            ))
+        cursor_rows = [
+            (symbol, timeframe, int(spike_time))
+            for (symbol, timeframe), spike_time in spike_cursors.items()
+        ]
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM sp2l_active_setups")
+            db.executemany(
+                "INSERT INTO sp2l_active_setups(symbol, timeframe, payload) VALUES (?, ?, ?)",
+                setup_rows,
+            )
+            db.execute("DELETE FROM sp2l_spike_cursors")
+            db.executemany(
+                "INSERT INTO sp2l_spike_cursors(symbol, timeframe, spike_time) VALUES (?, ?, ?)",
+                cursor_rows,
             )
 
     def claim_signal_notification(self, signal_id: str, created_at: str) -> bool:
