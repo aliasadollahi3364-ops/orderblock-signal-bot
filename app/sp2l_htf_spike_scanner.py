@@ -24,6 +24,9 @@ BODY_RATIO = 0.60
 BODY_ATR = 0.80
 MIN_SPIKE_BARS = 3
 SETUP_MAX_BARS = 200
+# Cover the full 200-bar lifetime of a 4H setup plus ATR warm-up when
+# rebuilding HTF state after a process restart (1000 hourly bars = 250 x 4H).
+HTF_HISTORY_HOURS = 1000
 SL_BUFFER_TICKS = 5
 TP3_R = 5.0
 TP1_FRACTION = 0.40
@@ -285,7 +288,7 @@ class SP2LScanner:
         self._manage_positions(symbol, last, when)
         # WEEX/CCXT does not expose every exchange timeframe consistently.
         # Fetch 1H once, then aggregate aligned 2H/3H/4H bars locally.
-        hourly_rows = self.market_data.fetch_ohlcv(symbol, "1h", 480)
+        hourly_rows = self.market_data.fetch_ohlcv(symbol, "1h", HTF_HISTORY_HOURS)
         for name in ("1H","2H","3H","4H"):
             tf, interval = HTF[name]
             rows = hourly_rows if name == "1H" else _aggregate_hourly(hourly_rows, int(name[0]))
