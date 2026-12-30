@@ -41,6 +41,7 @@ class SpikeSetup:
     fill_time: int | None = None
     fill_seen: bool = False
     last_confirmation_time: int = 0
+    born_time: int = 0
 
 
 def _valid_candles(rows: list[list[float]], interval: int, now_ms: int) -> list[Candle]:
@@ -298,6 +299,9 @@ class SP2LScanner:
                 found = _spike_setup(bars, name)
                 if found is not None and found.spike_time > self.last_spike_time.get(key, 0):
                     self.last_spike_time[key] = found.spike_time
+                    # Pine f_update() starts the setup age on the 15m bar
+                    # that first observes the newly closed HTF spike.
+                    found.born_time = last.timestamp
                     self.setups[key] = found
         bull, bear = _patterns(entries)
         ready = []
@@ -305,7 +309,7 @@ class SP2LScanner:
             setup = self.setups.get((symbol,name))
             if setup is None:
                 continue
-            if last.timestamp - setup.spike_time > SETUP_MAX_BARS * HTF[name][1]:
+            if last.timestamp - (setup.born_time or last.timestamp) >= SETUP_MAX_BARS * HTF[name][1]:
                 self.setups.pop((symbol,name),None)
                 continue
             # Wait for price to trade through at least half the gap. This is
