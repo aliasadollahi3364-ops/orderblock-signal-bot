@@ -153,3 +153,13 @@ def test_sp2l_restart_discards_setup_invalidated_after_midpoint_touch():
         candle(setup.born_time + 1_800_000, 101, 102, 98, 99),
     ]
     assert _restore_setup_progress(setup, history) is False
+
+
+
+def test_sp2l_restart_discards_setup_when_exchange_history_does_not_reach_activation():
+    setup = SpikeSetup("4H", 1, 0, 90, 110, 100)
+    setup.born_time = _setup_born_time(setup)
+    incomplete_history = [
+        candle(setup.born_time + 2 * 900_000, 108, 109, 104, 106),
+    ]
+    assert _restore_setup_progress(setup, incomplete_history) is False
