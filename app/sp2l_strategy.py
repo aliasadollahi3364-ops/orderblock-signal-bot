@@ -151,7 +151,6 @@ def evaluate_setup(symbol: str, bars15: list[Candle], setup: SP2LSetup,
     htf_ms = HTF_MS[setup.timeframe]
     expiry_ms = setup.origin_timestamp + 200 * htf_ms
     touched = False
-    latest: SP2LSignal | None = None
     for i, candle in enumerate(bars15):
         if candle.timestamp < setup.origin_timestamp + htf_ms:
             continue
@@ -159,17 +158,17 @@ def evaluate_setup(symbol: str, bars15: list[Candle], setup: SP2LSetup,
             break
         if setup.direction == 1:
             if candle.close < setup.zone_bottom:
-                touched = False
-                continue
+                # A close through the far edge permanently invalidates this setup.
+                break
             if candle.low <= setup.zone_top and candle.high >= setup.zone_bottom:
                 touched = True
             if touched and _patterns(bars15, i, 1):
                 entry = candle.close
                 stop = setup.stop_anchor - 5 * tick_size
                 if stop < entry:
-                    latest = SP2LSignal(symbol, "BUY", candle.timestamp, entry, stop,
-                                        entry + (entry - stop), setup.timeframe,
-                                        setup.zone_top, setup.zone_bottom)
+                    return SP2LSignal(symbol, "BUY", candle.timestamp, entry, stop,
+                                      entry + (entry - stop), setup.timeframe,
+                                      setup.zone_top, setup.zone_bottom)
         else:
             if candle.close > setup.zone_top:
                 touched = False
@@ -180,10 +179,10 @@ def evaluate_setup(symbol: str, bars15: list[Candle], setup: SP2LSetup,
                 entry = candle.close
                 stop = setup.stop_anchor + 5 * tick_size
                 if stop > entry:
-                    latest = SP2LSignal(symbol, "SELL", candle.timestamp, entry, stop,
-                                        entry - (stop - entry), setup.timeframe,
-                                        setup.zone_top, setup.zone_bottom)
-    return latest
+                    return SP2LSignal(symbol, "SELL", candle.timestamp, entry, stop,
+                                      entry - (stop - entry), setup.timeframe,
+                                      setup.zone_top, setup.zone_bottom)
+    return None
 
 
 def select_signal(symbol: str, bars15: list[Candle],
