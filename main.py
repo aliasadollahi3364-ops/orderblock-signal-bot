@@ -188,8 +188,8 @@ async def run_crypto_scanner(settings: Settings) -> None:
             runtime.persist_pending_limits()
             for item in cancelled:
                 notify(
-                    f"⚪ سفارش لیمیت قدیمی لغو شد | {item.symbol}\\n"
-                    f"شماره: {item.leg_number} | قیمت: {item.price:g}\\n"
+                    f"⚪ سفارش لیمیت قدیمی لغو شد | {item.symbol}\n"
+                    f"شماره: {item.leg_number} | قیمت: {item.price:g}\n"
                     "حساب دمو و تاریخچه حفظ شدند؛ معاملات واقعی خاموش."
                 )
 
