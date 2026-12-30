@@ -216,6 +216,7 @@ class SP2LScanner:
                 margin = float(pos.margin_allocated or 0.0)
                 outcome = "WIN" if net_pnl > 1e-9 else "LOSS" if net_pnl < -1e-9 else "BREAKEVEN"
                 runtime.sp2l_closed_trade_events.append({
+                    "trade_id": pos.trade_id,
                     "symbol": pos.symbol, "side": pos.side.value, "method": METHOD,
                     "type": "POSITION_CLOSED", "exit_type": exit_event.get("type", "CLOSED"),
                     "entry": pos.entry, "price": float(exit_event.get("price", 0)),
