@@ -255,6 +255,10 @@ class SP2LScanner:
                 continue
             # Wait for price to trade through at least half the gap. This is
             # deliberately separate from the later 15m confirmation candle.
+            invalidated = last.close < setup.zone_bottom if setup.direction == 1 else last.close > setup.zone_top
+            if invalidated:
+                self.setups.pop((symbol,name),None)
+                continue
             midpoint = (setup.zone_top + setup.zone_bottom)/2
             filled = last.low <= midpoint if setup.direction == 1 else last.high >= midpoint
             if filled and not setup.fill_seen:
