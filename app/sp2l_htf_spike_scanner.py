@@ -309,6 +309,11 @@ class SP2LScanner:
             setup = self.setups.get((symbol,name))
             if setup is None:
                 continue
+            # Pine's f_update() creates a fresh setup in the isNew branch;
+            # that same 15m candle is not evaluated for touch, invalidation,
+            # expiry, or confirmation. Start processing from the next close.
+            if setup.born_time and last.timestamp <= setup.born_time:
+                continue
             if last.timestamp - (setup.born_time or last.timestamp) >= SETUP_MAX_BARS * HTF[name][1]:
                 self.setups.pop((symbol,name),None)
                 continue
