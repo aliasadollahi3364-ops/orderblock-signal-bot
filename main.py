@@ -180,27 +180,27 @@ async def run_crypto_scanner(settings: Settings) -> None:
             demo_status = ("معامله در حساب دمو باز شد" if signal.get("demo_registered")
                            else "معامله دمو باز نشد: " + str(signal.get("reason", "محدودیت حساب")))
             common = (
-                f"📣 سیگنال SP2L | {signal['symbol']}\\n"
-                f"جهت: {direction} ({signal['side']})\\n"
-                f"تایم‌فریم تأیید: 15m | اسپایک مبنا: {signal['timeframe']}\\n"
-                f"ورود: {format_usdt_price(signal['entry'])}\\n"
-                f"حد ضرر: {format_usdt_price(signal['stop'])}\\n"
-                f"هدف واحد (1R): {format_usdt_price(signal['target'])}\\n"
-                f"ریسک برنامه‌ریزی‌شده: 1٪ از موجودی حساب\\n"
-                f"زمان: {signal.get('time', 'نامشخص')}\\n"
-                f"{demo_status}\\nحساب دمو؛ معاملات واقعی خاموش."
+                f"📣 سیگنال SP2L | {signal['symbol']}\n"
+                f"جهت: {direction} ({signal['side']})\n"
+                f"تایم‌فریم تأیید: 15m | اسپایک مبنا: {signal['timeframe']}\n"
+                f"ورود: {format_usdt_price(signal['entry'])}\n"
+                f"حد ضرر: {format_usdt_price(signal['stop'])}\n"
+                f"هدف واحد (1R): {format_usdt_price(signal['target'])}\n"
+                f"ریسک برنامه‌ریزی‌شده: 1٪ از موجودی حساب\n"
+                f"زمان: {signal.get('time', 'نامشخص')}\n"
+                f"{demo_status}\nحساب دمو؛ معاملات واقعی خاموش."
             )
             notify(common)
             rate = usd_rate.get_rate()
             if rate is not None:
                 notify(
-                    f"📣 سیگنال SP2L | {signal['symbol']}\\n"
-                    f"جهت: {direction} ({signal['side']})\\n"
-                    f"ورود: {format_toman_price(signal['entry'])}\\n"
-                    f"حد ضرر: {format_toman_price(signal['stop'])}\\n"
-                    f"هدف واحد (1R): {format_toman_price(signal['target'])}\\n"
-                    f"تایم‌فریم: 15m | اسپایک: {signal['timeframe']}\\n"
-                    f"{demo_status}\\n{rate_source_line()}\\nحساب دمو؛ معاملات واقعی خاموش."
+                    f"📣 سیگنال SP2L | {signal['symbol']}\n"
+                    f"جهت: {direction} ({signal['side']})\n"
+                    f"ورود: {format_toman_price(signal['entry'])}\n"
+                    f"حد ضرر: {format_toman_price(signal['stop'])}\n"
+                    f"هدف واحد (1R): {format_toman_price(signal['target'])}\n"
+                    f"تایم‌فریم: 15m | اسپایک: {signal['timeframe']}\n"
+                    f"{demo_status}\n{rate_source_line()}\nحساب دمو؛ معاملات واقعی خاموش."
                 )
             else:
                 notify("⚠️ نرخ معتبر نوبیتکس دریافت نشد؛ پیام تومانی SP2L ارسال نشد.")
@@ -221,12 +221,12 @@ async def run_crypto_scanner(settings: Settings) -> None:
             )
             result = "🎯 تیپی فعال شد" if exit_type == "TP" else "🛑 استاپ فعال شد"
             notify(
-                f"📊 معامله SP2L بسته شد | {event.get('symbol', '')}\\n"
-                f"نتیجه: {result}\\n"
-                f"ورود: {format_price(float(event.get('entry', 0)))}\\n"
-                f"خروج: {format_price(float(event.get('price', 0)))}\\n"
-                f"سود/زیان: {float(event.get('realized_pnl', 0)):+.4f} USDT\\n"
-                f"گزارش کل SP2L: {tp_total} تیپی | {sl_total} استاپ\\n"
+                f"📊 معامله SP2L بسته شد | {event.get('symbol', '')}\n"
+                f"نتیجه: {result}\n"
+                f"ورود: {format_price(float(event.get('entry', 0)))}\n"
+                f"خروج: {format_price(float(event.get('price', 0)))}\n"
+                f"سود/زیان: {float(event.get('realized_pnl', 0)):+.4f} USDT\n"
+                f"گزارش کل SP2L: {tp_total} تیپی | {sl_total} استاپ\n"
                 "حساب دمو؛ معاملات واقعی خاموش."
             )
 
