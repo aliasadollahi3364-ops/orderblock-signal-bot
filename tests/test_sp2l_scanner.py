@@ -1,4 +1,4 @@
-from app.sp2l_htf_spike_scanner import SpikeSetup, _patterns
+from app.sp2l_htf_spike_scanner import SpikeSetup, TP3_R, _patterns, _update_fvg_confirmation
 
 
 def candle(ts, o, h, low, close):
@@ -8,15 +8,26 @@ def candle(ts, o, h, low, close):
 
 def test_sp2l_requires_a_later_15m_confirmation_after_fvg_half_fill():
     setup = SpikeSetup("1H", 1, 1000, 90, 110, 100)
-    # 50% fill is the midpoint (105) for a bullish FVG.
+    # First candle reaches the 50% midpoint. Even with a pattern, it cannot signal.
     fill_candle = candle(2000, 108, 109, 104, 106)
-    assert fill_candle.low <= (setup.zone_top + setup.zone_bottom) / 2
-    setup.fill_seen = True
-    setup.fill_time = fill_candle.timestamp
+    assert _update_fvg_confirmation(setup, fill_candle, bullish=True, bearish=False) is False
+    assert setup.fill_seen is True
+    assert setup.fill_time == fill_candle.timestamp
 
-    # Confirmation candle must be later than the candle that first filled 50%.
-    confirmation = candle(3000, 103, 111, 102, 110)
-    assert confirmation.timestamp > setup.fill_time
+    # A later 15m candle may confirm; a candle before the midpoint fill may not.
+    confirmation = candle(3000, 106, 111, 106, 110)
+    assert _update_fvg_confirmation(setup, confirmation, bullish=True, bearish=False) is True
+
+
+def test_sp2l_does_not_confirm_before_half_fill():
+    setup = SpikeSetup("1H", 1, 1000, 90, 110, 100)
+    untouched = candle(2000, 108, 109, 106, 108)
+    assert _update_fvg_confirmation(setup, untouched, bullish=True, bearish=False) is False
+    assert setup.fill_seen is False
+
+
+def test_sp2l_tp3_matches_ifvg_five_risk_reward():
+    assert TP3_R == 5.0
 
 
 def test_sp2l_bullish_engulfing_is_a_15m_confirmation():
