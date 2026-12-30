@@ -1,0 +1,268 @@
+"""SP2L HTF Spike engine: independent 1H-4H setups with 15m confirmation."""
+from __future__ import annotations
+
+import hashlib
+import logging
+import math
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from app.demo import Side
+from app.runtime import runtime
+from app.strategy_pine_v6 import Candle
+
+log = logging.getLogger(__name__)
+METHOD = "SP2L_HTF_SPIKE"
+ENTRY_TF = "15m"
+TF_MS = 900_000
+HTF = {"1H": ("1h", 3_600_000), "2H": ("2h", 7_200_000),
+       "3H": ("3h", 10_800_000), "4H": ("4h", 14_400_000)}
+PRIORITY = ("4H", "3H", "2H", "1H")
+ATR_LEN = 14
+BODY_RATIO = 0.60
+BODY_ATR = 0.80
+MIN_SPIKE_BARS = 3
+SETUP_MAX_BARS = 200
+SL_BUFFER_TICKS = 5
+TP3_R = 3.0
+TP1_FRACTION = 0.40
+TP2_FRACTION = 0.30
+
+
+@dataclass
+class SpikeSetup:
+    timeframe: str
+    direction: int
+    spike_time: int
+    stop_origin: float
+    zone_top: float
+    zone_bottom: float
+    fill_time: int | None = None
+    fill_seen: bool = False
+    last_confirmation_time: int = 0
+
+
+def _valid_candles(rows: list[list[float]], interval: int, now_ms: int) -> list[Candle]:
+    out = []
+    for row in rows:
+        if len(row) < 6:
+            continue
+        try:
+            ts = int(row[0])
+            o, h, lo, c, v = map(float, row[1:6])
+        except (TypeError, ValueError):
+            continue
+        if ts + interval > now_ms or not all(math.isfinite(x) for x in (o, h, lo, c, v)):
+            continue
+        if min(o, h, lo, c) <= 0 or v < 0 or h < max(o, c, lo) or lo > min(o, c, h):
+            continue
+        out.append(Candle(ts, o, h, lo, c, v))
+    return sorted({x.timestamp: x for x in out}.values(), key=lambda x: x.timestamp)
+
+
+def _atr(bars: list[Candle], length: int = ATR_LEN) -> list[float]:
+    values = []
+    for i, bar in enumerate(bars):
+        tr = bar.high - bar.low
+        if i:
+            tr = max(tr, abs(bar.high - bars[i-1].close), abs(bar.low - bars[i-1].close))
+        values.append(tr)
+    out = [float("nan")] * len(values)
+    if len(values) < length:
+        return out
+    current = sum(values[:length]) / length
+    out[length-1] = current
+    for i in range(length, len(values)):
+        current = (current * (length-1) + values[i]) / length
+        out[i] = current
+    return out
+
+
+def _spike_setup(bars: list[Candle], name: str) -> SpikeSetup | None:
+    if len(bars) < ATR_LEN + MIN_SPIKE_BARS + 2:
+        return None
+    atrs = _atr(bars)
+    # Find the latest completed run of >=3 strong same-direction candles.
+    for end in range(len(bars)-1, ATR_LEN + MIN_SPIKE_BARS - 2, -1):
+        run = []
+        direction = 0
+        for idx in range(end, max(-1, end-8), -1):
+            bar = bars[idx]
+            body = abs(bar.close-bar.open)
+            rng = bar.high-bar.low
+            atr = atrs[idx-1] if idx > 0 else float("nan")
+            d = 1 if bar.close > bar.open else -1 if bar.close < bar.open else 0
+            if (not d or (direction and d != direction) or not math.isfinite(atr)
+                    or rng <= 0 or body < BODY_RATIO*rng or body < BODY_ATR*atr):
+                break
+            direction = d
+            run.append(bar)
+        if len(run) < MIN_SPIKE_BARS:
+            continue
+        run.reverse()
+        first = run[0]
+        # Three-candle FVG is required by the supplied Pine source.
+        older, latest = bars[end-2], bars[end]
+        if direction == 1:
+            if latest.low <= older.high:
+                continue
+            top, bottom = latest.low, older.high
+            origin = first.low
+        else:
+            if latest.high >= older.low:
+                continue
+            top, bottom = older.low, latest.high
+            origin = first.high
+        return SpikeSetup(name, direction, bars[end].timestamp, origin, top, bottom)
+    return None
+
+
+def _patterns(bars: list[Candle]) -> tuple[bool, bool]:
+    if len(bars) < 3:
+        return False, False
+    p, c2, c = bars[-3], bars[-2], bars[-1]
+    body = abs(c.close-c.open)
+    rng = c.high-c.low
+    upper = c.high-max(c.open,c.close)
+    lower = min(c.open,c.close)-c.low
+    bull_eng = c.close > c.open and c2.close < c2.open and c.close >= c2.open and c.open <= c2.close
+    bear_eng = c.close < c.open and c2.close > c2.open and c.close <= c2.open and c.open >= c2.close
+    bull_pin = rng > 0 and lower >= 2*body and lower >= .6*rng
+    bear_pin = rng > 0 and upper >= 2*body and upper >= .6*rng
+    small = abs(c2.close-c2.open) <= .5*abs(p.close-p.open)
+    bull_star = p.close < p.open and small and c.close > c.open and c.close > (p.open+p.close)/2
+    bear_star = p.close > p.open and small and c.close < c.open and c.close < (p.open+p.close)/2
+    return bull_eng or bull_pin or bull_star, bear_eng or bear_pin or bear_star
+
+
+class SP2LScanner:
+    def __init__(self, market_data, notify, interval_seconds: int = 60):
+        self.market_data = market_data
+        self.notify = notify
+        self.interval_seconds = max(15, interval_seconds)
+        self.setups: dict[tuple[str, str], SpikeSetup] = {}
+        self.last_entry_bar: dict[str, int] = {}
+        self.last_htf_bar: dict[tuple[str, str], int] = {}
+
+    def _manage_positions(self, symbol: str, candle: Candle, when: str) -> None:
+        for pos in list(runtime.account.positions_for_symbol(symbol, open_only=True)):
+            if pos.method != METHOD or (pos.opened_at and when <= pos.opened_at):
+                continue
+            events = runtime.account.process_candle(
+                candle.high, candle.low, symbol=symbol, trade_id=pos.trade_id
+            )
+            for event in events:
+                kind = str(event.get("type", ""))
+                if kind in {"TP1", "TP2", "TP3", "STOP", "BREAK_EVEN_STOP", "TP1_TRAILING_STOP"}:
+                    labels = {"TP1":"حد سود اول", "TP2":"حد سود دوم", "TP3":"حد سود سوم",
+                              "STOP":"حد ضرر", "BREAK_EVEN_STOP":"استاپ سربه‌سر",
+                              "TP1_TRAILING_STOP":"استاپ روی TP1"}
+                    self.notify(f"📊 SP2L {labels.get(kind,kind)} | {symbol}\n"
+                                f"قیمت: {float(event.get('price',0)):g}\n"
+                                f"سود/زیان تحقق‌یافته: {pos.realized_pnl:+.4f} USDT\nفقط دمو.")
+        runtime.persist_demo_state()
+
+    def _open(self, symbol: str, setup: SpikeSetup, candle: Candle) -> bool:
+        direction = setup.direction
+        entry = candle.close
+        stop = setup.stop_origin - direction * SL_BUFFER_TICKS * max(entry*1e-8, 1e-12)
+        risk = (entry-stop)*direction
+        if not math.isfinite(risk) or risk <= max(entry*1e-8,1e-12):
+            return False
+        identity = hashlib.sha256(
+            f"{METHOD}|{symbol}|{setup.timeframe}|{setup.spike_time}|{candle.timestamp}".encode()
+        ).hexdigest()
+        store = runtime.storage
+        if store is not None and not store.claim_signal_notification(identity, datetime.now(timezone.utc).isoformat()):
+            return False
+        try:
+            pos = runtime.account.open_position(
+                symbol, Side.LONG if direction == 1 else Side.SHORT,
+                entry, stop, opened_at=datetime.fromtimestamp(candle.timestamp/1000, timezone.utc).isoformat(),
+                risk_percent=1.0, risk_reward=TP3_R, method=METHOD,
+                signal_sources=(METHOD,), tp1_fraction=TP1_FRACTION, tp2_fraction=TP2_FRACTION,
+            )
+            if store is not None:
+                store.mark_signal_opened(identity)
+            runtime.signal_count += 1
+            runtime.persist_demo_state()
+            self.notify(
+                f"🎯 سیگنال SP2L | {symbol}\nجهت: {'BUY / LONG' if direction==1 else 'SELL / SHORT'}\n"
+                f"منبع: اسپایک {setup.timeframe} + پرشدن ۵۰٪ FVG + تأیید کندل ۱۵ دقیقه\n"
+                f"ورود: {pos.entry:g}\nحد ضرر: {pos.stop:g}\n"
+                f"TP1: {pos.tp1:g}\nTP2: {pos.tp2:g}\nTP3: {pos.tp3:g}\n"
+                f"مدیریت: ۴۰٪ در TP1، ۳۰٪ در TP2، باقی‌مانده در TP3؛ استاپ پس از TP1 سربه‌سر و پس از TP2 روی TP1.\n"
+                f"معامله دمو ثبت شد؛ معاملات واقعی خاموش."
+            )
+            return True
+        except Exception as exc:
+            log.warning("SP2L demo entry skipped for %s: %s", symbol, exc)
+            self.notify(f"⚠️ سیگنال SP2L در {symbol} تأیید شد، اما معامله دمو ثبت نشد: {exc}")
+            return False
+
+    def scan_symbol(self, symbol: str) -> None:
+        now_ms = int(time.time()*1000)
+        entry_rows = self.market_data.fetch_ohlcv(symbol, ENTRY_TF, 240)
+        entries = _valid_candles(entry_rows, TF_MS, now_ms)
+        if len(entries) < 5:
+            return
+        last = entries[-1]
+        if self.last_entry_bar.get(symbol) == last.timestamp:
+            return
+        self.last_entry_bar[symbol] = last.timestamp
+        when = datetime.fromtimestamp(last.timestamp/1000, timezone.utc).isoformat()
+        self._manage_positions(symbol, last, when)
+        for name in ("1H","2H","3H","4H"):
+            tf, interval = HTF[name]
+            rows = self.market_data.fetch_ohlcv(symbol, tf, 120)
+            bars = _valid_candles(rows, interval, now_ms)
+            if len(bars) < 20:
+                continue
+            key = (symbol,name)
+            newest = bars[-1].timestamp
+            if self.last_htf_bar.get(key) != newest:
+                self.last_htf_bar[key] = newest
+                found = _spike_setup(bars, name)
+                if found is not None:
+                    current = self.setups.get(key)
+                    if current is None or found.spike_time > current.spike_time:
+                        self.setups[key] = found
+        bull, bear = _patterns(entries)
+        ready = []
+        for name in PRIORITY:
+            setup = self.setups.get((symbol,name))
+            if setup is None:
+                continue
+            if last.timestamp - setup.spike_time > SETUP_MAX_BARS * HTF[name][1]:
+                self.setups.pop((symbol,name),None)
+                continue
+            # Wait for price to trade through at least half the gap. This is
+            # deliberately separate from the later 15m confirmation candle.
+            midpoint = (setup.zone_top + setup.zone_bottom)/2
+            filled = last.low <= midpoint if setup.direction == 1 else last.high >= midpoint
+            if filled and not setup.fill_seen:
+                setup.fill_seen = True
+                setup.fill_time = last.timestamp
+                continue
+            if not setup.fill_seen or setup.fill_time is None or last.timestamp <= setup.fill_time:
+                continue
+            confirmed = bull if setup.direction == 1 else bear
+            if confirmed:
+                ready.append((name,setup))
+        if ready and not runtime.account.get_open_position(symbol, METHOD):
+            name, setup = ready[0]
+            if self._open(symbol, setup, last):
+                self.setups.pop((symbol,name),None)
+
+    def run_forever(self, interval_seconds: int | None = None) -> None:
+        delay = max(15, int(interval_seconds or self.interval_seconds))
+        while True:
+            symbols = list(runtime.manual_symbols)
+            for requested in symbols:
+                try:
+                    candidate = self.market_data.resolve_manual_symbol(requested)
+                    self.scan_symbol(candidate.symbol)
+                except Exception as exc:
+                    log.warning("SP2L scan failed for %s: %s", requested, exc)
+            time.sleep(delay)
