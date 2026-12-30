@@ -227,6 +227,15 @@ async def run_crypto_scanner(settings: Settings) -> None:
         tasks = [asyncio.to_thread(scanner.run_forever, settings.scan_interval_seconds)]
         if os.getenv("BOTKEEP_YEK_KIMCHI_ENGINE", "false").lower() == "true":
             tasks.append(run_yek_kimchi_engine())
+        if os.getenv("BOTKEEP_SP2L_ENGINE", "true").lower() == "true":
+            from app.sp2l_htf_spike_scanner import SP2LScanner
+            sp2l_scanner = SP2LScanner(
+                market_data=market_data,
+                notify=notify,
+                interval_seconds=max(15, settings.scan_interval_seconds),
+            )
+            logger.info("Independent SP2L HTF Spike engine started on 15m confirmation; manual symbols only; demo-only; IFVG state is untouched.")
+            tasks.append(asyncio.to_thread(sp2l_scanner.run_forever, settings.scan_interval_seconds))
         try:
             await asyncio.gather(*tasks)
         finally:
