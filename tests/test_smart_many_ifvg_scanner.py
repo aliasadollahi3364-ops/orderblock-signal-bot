@@ -108,7 +108,7 @@ def test_open_demo_uses_three_pine_targets_and_staged_stop(monkeypatch):
     final_messages = [message for message in notices if "📊 نتیجه نهایی معامله" in message]
     assert len(final_messages) == 1
     assert "برآیند خالص" in final_messages[0]
-    assert "+30.0000 USDT" in final_messages[0]
+    # 10% equity notional gives qty=1 here; weighted 1R/2R/3R exits at 40%/30%/30% realize 2.85 USDT.\n    assert pos.quantity_initial == pytest.approx(1.0)\n    assert pos.realized_pnl == pytest.approx(2.85)\n    assert "+2.8500 USDT" in final_messages[0]\n    assert account.balance == pytest.approx(1002.85)
 
 
 
