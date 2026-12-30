@@ -193,10 +193,10 @@ class SP2LScanner:
 
     def _manage_positions(self, symbol: str, candle: Candle, when: str) -> None:
         state_changed = False
-        for pos in list(runtime.account.positions_for_symbol(symbol, open_only=True)):
+        for pos in list(runtime.sp2l_account.positions_for_symbol(symbol, open_only=True)):
             if pos.method != METHOD or (pos.opened_at and when <= pos.opened_at):
                 continue
-            events = runtime.account.process_candle(
+            events = runtime.sp2l_account.process_candle(
                 candle.high, candle.low, symbol=symbol, trade_id=pos.trade_id
             )
             if events:
@@ -211,11 +211,11 @@ class SP2LScanner:
                                 f"سود/زیان تحقق‌یافته تا این مرحله: {pos.realized_pnl:+.4f} USDT\nفقط دمو.")
             if pos.closed and events:
                 exit_event = events[-1]
-                entry_fee = pos.quantity_initial * pos.entry * runtime.account.fee_rate
+                entry_fee = pos.quantity_initial * pos.entry * runtime.sp2l_account.fee_rate
                 net_pnl = pos.realized_pnl - entry_fee
                 margin = float(pos.margin_allocated or 0.0)
                 outcome = "WIN" if net_pnl > 1e-9 else "LOSS" if net_pnl < -1e-9 else "BREAKEVEN"
-                runtime.closed_trade_events.append({
+                runtime.sp2l_closed_trade_events.append({
                     "symbol": pos.symbol, "side": pos.side.value, "method": METHOD,
                     "type": "POSITION_CLOSED", "exit_type": exit_event.get("type", "CLOSED"),
                     "entry": pos.entry, "price": float(exit_event.get("price", 0)),
@@ -228,7 +228,7 @@ class SP2LScanner:
                             f"خروج: {float(exit_event.get('price',0)):g}\n"
                             f"سود/زیان خالص با کارمزد ورود: {net_pnl:+.4f} USDT\nفقط دمو.")
         if state_changed:
-            runtime.persist_demo_state()
+            runtime.persist_sp2l_state()
 
     def _open(self, symbol: str, setup: SpikeSetup, candle: Candle, tick_size: float | None = None) -> bool:
         direction = setup.direction
@@ -245,7 +245,7 @@ class SP2LScanner:
         if store is not None and not store.claim_signal_notification(identity, datetime.now(timezone.utc).isoformat()):
             return False
         try:
-            pos = runtime.account.open_position(
+            pos = runtime.sp2l_account.open_position(
                 symbol, Side.LONG if direction == 1 else Side.SHORT,
                 entry, stop, opened_at=datetime.fromtimestamp(candle.timestamp/1000, timezone.utc).isoformat(),
                 risk_percent=1.0, risk_reward=TP3_R, method=METHOD,
@@ -254,7 +254,7 @@ class SP2LScanner:
             if store is not None:
                 store.mark_signal_opened(identity)
             runtime.signal_count += 1
-            runtime.persist_demo_state()
+            runtime.persist_sp2l_state()
             self.notify(
                 f"🎯 سیگنال SP2L | {symbol}\nجهت: {'BUY / LONG' if direction==1 else 'SELL / SHORT'}\n"
                 f"منبع: اسپایک {setup.timeframe} + پرشدن ۵۰٪ FVG + تأیید کندل ۱۵ دقیقه\n"
@@ -315,7 +315,7 @@ class SP2LScanner:
                 continue
             if _update_fvg_confirmation(setup, last, bull, bear):
                 ready.append((name,setup))
-        if ready and not runtime.account.get_open_position(symbol, METHOD):
+        if ready and not runtime.sp2l_account.get_open_position(symbol, METHOD):
             name, setup = ready[0]
             if self._open(symbol, setup, last, tick_size):
                 self.setups.pop((symbol,name),None)
