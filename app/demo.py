@@ -411,6 +411,24 @@ class DemoAccount:
             pos = matches[0] if matches else None
         if pos is None or pos.closed:
             return []
+        if pos.method == "SP2L" and pos.single_target:
+            long_side = pos.side is Side.LONG
+            stop_hit = low <= pos.stop if long_side else high >= pos.stop
+            if stop_hit:
+                exit_price = pos.stop
+                self._close_fraction(pos, 1.0, exit_price)
+                pos.closed = True
+                return [{"type": "STOP", "price": exit_price}]
+            if allow_targets:
+                target_hit = high >= pos.tp3 if long_side else low <= pos.tp3
+                if target_hit:
+                    exit_price = pos.tp3
+                    self._close_fraction(pos, 1.0, exit_price)
+                    pos.tp1_done = pos.tp2_done = pos.tp3_done = True
+                    pos.closed = True
+                    return [{"type": "TP", "price": exit_price}]
+            return []
+
         if pos.legs:
             return self._process_limit_legs(pos, high, low, allow_targets=allow_targets)
 
