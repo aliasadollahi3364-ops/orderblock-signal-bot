@@ -1,7 +1,7 @@
 import pytest
 from app.sp2l_htf_spike_scanner import (
     SpikeSetup, TP3_R, _patterns, _update_fvg_confirmation,
-    _setup_born_time, _setup_expired, _restore_setup_progress,
+    _setup_born_time, _setup_expired, _restore_setup_progress, SP2LScanner,
 )
 
 
@@ -190,3 +190,45 @@ def test_sp2l_active_setups_and_spike_cursors_persist_in_separate_sqlite_store(t
     assert restored["fill_seen"] is True
     assert restored["fill_time"] == 2_000
     assert restored["last_processed_time"] == 3_000
+
+
+def test_sp2l_retries_same_entry_candle_after_htf_fetch_error(monkeypatch):
+    import time
+
+    now = int(time.time() * 1000)
+    last_ts = (now // 900_000) * 900_000 - 900_000
+    entry_rows = [
+        [last_ts - (4-i)*900_000, 100, 101, 99, 100, 1]
+        for i in range(5)
+    ]
+    hour_start = (now // 3_600_000) * 3_600_000 - 40*3_600_000
+    hourly_rows = [
+        [hour_start + i*3_600_000, 100, 101, 99, 100, 1]
+        for i in range(35)
+    ]
+
+    class MarketData:
+        failed = False
+
+        def fetch_ohlcv(self, symbol, timeframe, limit):
+            if timeframe == "15m":
+                return entry_rows
+            if timeframe == "1h" and not self.failed:
+                self.failed = True
+                raise RuntimeError("temporary HTF endpoint failure")
+            if timeframe == "1h":
+                return hourly_rows
+            raise AssertionError(f"unexpected timeframe: {timeframe}")
+
+    scanner = SP2LScanner(MarketData(), lambda _message: None)
+    monkeypatch.setattr(scanner, "_manage_positions", lambda *_args: None)
+
+    with pytest.raises(RuntimeError, match="temporary HTF"):
+        scanner.scan_symbol("BTC/USDT")
+
+    # The 15m candle must not be marked processed when HTF data failed.
+    assert "BTC/USDT" not in scanner.last_entry_bar
+
+    # The next cycle retries and completes the exact same 15m candle.
+    scanner.scan_symbol("BTC/USDT")
+    assert scanner.last_entry_bar["BTC/USDT"] == last_ts
