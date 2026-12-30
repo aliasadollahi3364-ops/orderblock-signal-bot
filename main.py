@@ -586,6 +586,15 @@ async def main() -> None:
         leverage=settings.demo_leverage,
     ))
     runtime.storage = store
+    # SP2L persists to its own database file; it never shares IFVG's balance,
+    # positions, history, or reset lifecycle.
+    sp2l_store = SQLiteStore(settings.database_path + ".sp2l.sqlite3")
+    runtime.sp2l_account, runtime.sp2l_closed_trade_events = sp2l_store.load_state(DemoAccount(
+        initial_balance=settings.demo_initial_balance,
+        margin_per_trade=settings.demo_margin_per_trade,
+        leverage=settings.demo_leverage,
+    ))
+    runtime.sp2l_storage = sp2l_store
     runtime.ifvg_settings = store.load_ifvg_settings(runtime.ifvg_settings)
     store.save_ifvg_settings(runtime.ifvg_settings)
     runtime.yek_kimchi_enabled = store.load_yek_kimchi_enabled(
